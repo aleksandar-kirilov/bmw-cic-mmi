@@ -66,6 +66,11 @@ ok "install" "stick && [ -f $PL/VolBar.so ] && [ -f $H/volbar ] && [ ! -f $H/off
 ok "flash read only again" "tail -1 $C/mounts | grep -q -- -ur"
 ok "the same stick again: nothing to do, no restart" "stick && [ \$(boots) = 1 ]"
 ok "a good start" "begin && [ -f $C/tmp/volbar.go ] && [ ! -f $H/state/starting ] && [ ! -f $H/state/held ]"
+echo old >"$C/mnt/hbdebug/core/other.core"; begin; stick; begin
+begin 4 & P=$!; sleep 6
+ok "the stick while a start is under way: that start is still fine" "stick; wait $P; [ ! -f $H/state/held ] && begin && [ -f $C/tmp/volbar.go -o -f $C/dev/shmem/volbar.go ]"
+stick; begin; touch -t 200801010000 "$C/mnt/hbdebug/core/other.core"
+ok "the CIC's clock jumps: not taken for a crash" "begin; [ ! -f $H/state/held ]"
 (begin 30 & P=$!; sleep 7; kill $P) 2>/dev/null || true
 ok "a start cut short is tried once more" "[ -f $H/state/starting ] && begin && [ ! -f $H/state/held ]"
 : >"$H/state/starting"; : >"$H/state/retry"

@@ -16,7 +16,12 @@ GOOD=${GOOD:-90}
 exec </dev/null >>"$D/logs/start.log" 2>&1
 trap "" HUP
 rm -f "${GO:?}"
-cores() { ls -l "$R/mnt/hbdebug/core" 2>/dev/null; }
+cores() { # names and sizes; no dates: the CIC's clock is set some time after its start
+    ls -l "$R/mnt/hbdebug/core" 2>/dev/null | while read A B C E SIZE M DAY T NAME; do
+        [ -n "$NAME" ] && echo "$SIZE $NAME"
+    done
+}
+new_core() { [ -f "$ST/cores" ] && [ "$(cores)" != "$(cat "$ST/cores")" ]; }
 finished() { rm -f "${ST:?}/starting" "${ST:?}/retry"; }
 hold() {
     echo "HELD: $*"
@@ -29,7 +34,7 @@ echo "== start"
 date
 [ -f "$D/off" ] && { echo "off"; exit 0; }
 [ -f "$ST/held" ] && { echo "held off since an earlier start: install again from the stick"; exit 0; }
-[ -f "$ST/cores" ] && [ "$(cores)" != "$(cat "$ST/cores")" ] && hold "a new crash dump since the last start"
+new_core && hold "a new crash dump since the last start"
 if [ -f "$ST/starting" ]; then
     [ -f "$ST/retry" ] && hold "two starts did not finish"
     echo "the last start did not finish: once more"
@@ -49,7 +54,7 @@ kill -0 $P 2>/dev/null || hold "the bar ended at once"
 : >"$GO"
 echo "hook allowed"
 sleep "$GOOD"
-[ "$(cores)" = "$(cat "$ST/cores")" ] || hold "a crash dump after the start"
+new_core && hold "a crash dump after the start"
 finished
 echo "start was fine"
 sync

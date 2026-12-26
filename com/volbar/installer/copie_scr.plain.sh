@@ -107,7 +107,9 @@ for F in "$D" "$D/state" "$D/logs"; do [ -d "$F" ] || mkdir "$F" || end 88 "STOP
 [ -f "$D/off" ] || : >"$D/off"
 for F in volbar libvolhook.so start.sh; do put "$PAY/$F" "$D/$F" 755 || end 89 "STOPPED: the bar stays off"; done
 [ -f "$D/state/held" ] && CHANGED=1
-for F in held starting retry cores ask.run; do rm -f "${D:?}/state/$F"; done
+if [ "$CHANGED" = 1 ] || [ -n "$WRITE" ]; then # not otherwise: a start may be under way (start.sh)
+    for F in held starting retry cores ask.run; do rm -f "${D:?}/state/$F"; done
+fi
 if [ -n "$WRITE" ]; then
     flash_rw || end 83 "STOPPED: the flash cannot be written, the bar stays off"
     OK=1
