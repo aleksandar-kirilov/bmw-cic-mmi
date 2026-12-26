@@ -1,0 +1,37 @@
+/* What the hook (inside HmiMain) and the bar (its own process) share: a ring of messages in shared memory and a
+ * semaphore. The hook only copies and posts; everything slow is done by the bar. The bar makes it. */
+#ifndef VB_SHARED_H
+#define VB_SHARED_H
+#include "plat.h"
+#ifndef VB_DIR
+#define VB_DIR "/mnt/hbdebug/volbar"
+#endif
+#define VB_LOGS VB_DIR "/logs"
+#ifndef VB_SHM
+#define VB_SHM "/volbar"
+#endif
+#define VB_MAGIC 0x31424c56u
+#define VB_RING 128                            /* a power of two */
+#define VB_NAMES 48
+#define VB_NAME_LEN 40
+#define VB_DATA 16
+#define VB_PROP 32
+#define VB_PROP_AT 116                         /* the property's bytes kept: from here on in HmiMain's object */
+#define OP_STATUS 12                           /* MOST: the value */
+
+struct vb_event {
+    u32 ms, self;
+    u16 fn;
+    u8 id, block, op, valid;                   /* id: names[]; valid: HmiMain says it has a value */
+    u16 len;
+    u8 data[VB_DATA], prop[VB_PROP];
+};
+struct vb_shared {
+    volatile u32 magic;
+    u32 sem[8];                                /* sem_t: 8 bytes on QNX, 16 in the tests */
+    volatile u32 head;                         /* events ever written */
+    volatile u32 dropped;
+    char names[VB_NAMES][VB_NAME_LEN];
+    struct vb_event ring[VB_RING];
+};
+#endif

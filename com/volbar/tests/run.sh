@@ -1,0 +1,117 @@
+#!/bin/bash
+# The hook, the bar and the scripts on this computer: SH4 code under qemu with stand-ins for HmiMain (hmi.cpp) and libgf
+# (gf.c), the CIC's scripts under mksh in a folder of their own. usage: tests/run.sh WORKDIR (new or empty)
+# Needs: gcc / g++-sh4-linux-gnu, libc6-dev-sh4-cross, qemu-user, mksh. About 40 s.
+set -e
+W=$(realpath -m "${1:?usage: run.sh WORKDIR}")
+cd "$(dirname "$0")/.."
+SRC=$PWD
+mkdir -p "$W"
+[ -z "$(ls -A "$W")" ] || { echo "$W is not empty"; exit 1; }
+export QEMU_LD_PREFIX=/usr/sh4-linux-gnu
+sh4-linux-gnu-g++ -m4 -ml -O1 -fPIC -no-pie -rdynamic -Wl,--hash-style=both -Wl,-z,norelro -Wl,-Ttext-segment=0x08040000 -o "$W/hmi" tests/hmi.cpp -ldl -lpthread
+sh4-linux-gnu-gcc -m4 -ml -O2 -w -c tests/gf.c -o "$W/gf.o"
+
+# car NAME SCENARIO GF_SCRIPT [FILE...]: one start of the CIC; FILE: files that are there already, as name=text
+car() {
+    local n=$1 s=$2 g=$3 d=$W/$1 f b
+    shift 3
+    mkdir -p "$d/logs" "$d/state" "$d/shots"
+    for f; do echo "${f#*=}" >"$d/${f%%=*}"; done
+    local F=(-m4 -ml -O2 -std=gnu99 -fno-strict-aliasing -ffreestanding -DVB_TEST -DVB_VERSION=\"test\" "-DVB_DIR=\"$d\""
+        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DCARPLAY_ON=\"$d/route\"" -DWAIT_FOR_VALUE_S=4 -DASK_WATCH_S=2)
+    sh4-linux-gnu-gcc "${F[@]}" -fPIC -shared -o "$d/hook.so" src/volhook.c
+    sh4-linux-gnu-gcc "${F[@]}" -c src/volbar.c -o "$d/vb.o"
+    sh4-linux-gnu-gcc -o "$d/volbar" "$d/vb.o" "$W/gf.o" -lrt
+    GF_SCRIPT=$g SHOTS=$d/shots qemu-sh4 "$d/volbar" 2>"$d/gf.txt" &
+    b=$!
+    sleep 6
+    MARK=$d/state/ask.run timeout 60 qemu-sh4 "$W/hmi" "$d/hook.so" "$s" >"$d/hmi.txt" 2>&1 && echo ok >>"$d/hmi.txt" || true
+    sleep 4
+    kill -TERM $b; wait $b || true
+}
+bad=0
+ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; bad=1; fi; }
+in_() { grep -q "$2" "$W/$1"; }
+car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=1" &
+car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
+car camera 1 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
+car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
+
+scripts() {
+# ---------- the scripts ----------
+B=$W/bin
+mkdir -p "$B"
+printf '#!/bin/sh\ncase $1 in verify) cmp -s "$2" "$3";; sysreboot) echo x >>"$VB_ROOT/rebooted";; esac\n' >"$B/dspload"
+printf '#!/bin/sh\necho "$@" >>"$VB_ROOT/mounts"\n' >"$B/mount"
+printf '#!/bin/sh\necho "/dev/fs0p3 40000 100 ${FREE_KB:-900}  97%% /mnt/EFS_RO"\n' >"$B/df"
+printf '#!/bin/sh\necho slog\n' >"$B/sloginfo"
+printf '#!/bin/sh\nexec sleep 30\n' >"$B/fakebar"
+chmod 755 "$B"/*
+cic() { # cic NAME: a CIC with CarPlay and our stick
+    C=$W/$1
+    mkdir -p "$C/fs/usb0/VOLBAR/set" "$C/mnt/hbdebug/cpl" "$C/mnt/hbdebug/core" "$C/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL" "$C/tmp"
+    cp "$B/dspload" "$C/mnt/hbdebug/cpl/"
+    echo cpl >"$C/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL/CPPlugin.so"
+    for f in start.sh VolBar.xml VolBar.manifest; do cp installer/$f "$C/fs/usb0/VOLBAR/"; done
+    for f in VolBar.so libvolhook.so; do echo $f >"$C/fs/usb0/VOLBAR/$f"; done
+    cp "$B/fakebar" "$C/fs/usb0/VOLBAR/volbar"
+    H=$C/mnt/hbdebug/volbar PL=$C/mnt/EFS_RO/Hmi/data/ro/Plugins/VBR
+}
+stick() { VB_ROOT=$C PATH=$B:$PATH mksh installer/copie_scr.plain.sh; }
+begin() { VB_ROOT=$C SETTLE=0 GOOD=${1:-1} mksh "$H/start.sh"; }
+boots() { [ -f "$C/rebooted" ] && wc -l <"$C/rebooted" || echo 0; }
+cic a
+ok "install" "stick && [ -f $PL/VolBar.so ] && [ -f $H/volbar ] && [ ! -f $H/off ] && [ \$(boots) = 1 ]"
+ok "flash read only again" "tail -1 $C/mounts | grep -q -- -ur"
+ok "the same stick again: nothing to do, no restart" "stick && [ \$(boots) = 1 ]"
+ok "a good start" "begin && [ -f $C/tmp/volbar.go ] && [ ! -f $H/state/starting ] && [ ! -f $H/state/held ]"
+(begin 30 & P=$!; sleep 7; kill $P) 2>/dev/null || true
+ok "a start cut short is tried once more" "[ -f $H/state/starting ] && begin && [ ! -f $H/state/held ]"
+: >"$H/state/starting"; : >"$H/state/retry"
+ok "two in a row: held off" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
+ok "stays held off" "begin; [ ! -f $C/tmp/volbar.go ]"
+ok "the stick starts it again and brings the logs" "stick && [ ! -f $H/state/held ] && [ -f $C/fs/usb0/VBLOGS/2/start.log ]"
+begin; echo new >"$C/mnt/hbdebug/core/HmiMain.core"
+ok "a new crash dump: held off at once" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
+: >"$C/fs/usb0/VOLBAR/set/off"
+ok "off by the stick" "stick; begin; [ -f $H/off ] && [ ! -f $C/tmp/volbar.go ]"
+: >"$C/fs/usb0/UNINSTALL.txt"
+ok "uninstall leaves nothing, CarPlay untouched" "stick; [ ! -e $PL ] && [ ! -e $H ] && [ -f $C/mnt/EFS_RO/Hmi/data/ro/Plugins/CPL/CPPlugin.so ] && [ -f $C/mnt/hbdebug/cpl/dspload ]"
+cic b
+ok "too little flash: nothing changed" "! FREE_KB=100 stick; [ ! -e $PL ] && [ ! -e $H ] && [ \$(boots) = 0 ]"
+cic c; mkdir -p "$PL"; echo "<name>Other</name>" >"$PL/VolBar.manifest"
+ok "somebody else's folder is left alone" "! stick; [ ! -f $PL/VolBar.so ]"
+cic d; mv "$C/mnt/hbdebug/cpl/dspload" "$C/x"
+ok "without CarPlay: refused" "! stick; [ ! -e $H ]"
+return $bad
+}
+scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
+sr=0; wait $SP || sr=1
+wait
+
+for n in plain ask flood noask light dark camera small steal demo again nokey; do
+    ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
+    ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
+    ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
+done
+sh4-linux-gnu-gcc -m4 -ml -O1 -ffreestanding -fno-pic -no-pie -nostdlib -static -Wl,-e,_start -o "$W/entry" src/start.S tests/entry.c -lgcc
+ok "the program's entry" "qemu-sh4 $W/entry a b; [ \$? = 42 ]"
+ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CStrangeE.*NOT hooked'"
+ok "the build is in the log" "in_ plain/logs/hook.log 'HmiMain CIC_L6_9999'"
+ok "learned and shown" "in_ plain/logs/bar.log 'learned: CVolumeActual byte 1' && in_ plain/logs/bar.log 'shown, layer 7' && in_ plain/logs/bar.log hidden"
+ok "not asked when values come" "in_ plain/logs/hook.log 'comes by itself' && in_ plain/hmi.txt 'notified 0'"
+ok "asked once, on HmiMain's thread, and shown then" "in_ ask/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ ask/logs/hook.log 'asking is over' && in_ ask/logs/bar.log 'shown' && [ ! -f $W/ask/state/ask.run ]"
+ok "not asked again after a bad end" "in_ noask/hmi.txt 'notified 0' && in_ noask/logs/hook.log 'ended badly'"
+ok "500 messages at once: the last volume is right" "grep 'volume ' $W/flood/logs/bar.log | tail -1 | grep -q \" \$(sed -n 's/.*last volume //p' $W/flood/hmi.txt) of\""
+ok "CarPlay, light" "in_ light/logs/bar.log 'CarPlay, light' && ls $W/light/shots | grep -q _18"
+ok "CarPlay, dark" "in_ dark/logs/bar.log 'CarPlay, dark'"
+ok "stays away from the camera" "in_ camera/logs/bar.log 'camera or video' && ! in_ camera/logs/bar.log shown"
+ok "stays away from a video window" "! in_ small/logs/bar.log shown"
+ok "gives way when its layer is taken" "in_ steal/logs/bar.log 'taken by somebody' && in_ steal/logs/bar.log 'ours is layer 5'"
+ok "demo" "in_ demo/logs/bar.log 'demo over'"
+ok "learned at an earlier start: no learning, start value not shown" "! in_ again/logs/bar.log 'learned: CVolumeActual' && in_ again/logs/bar.log 'volume at the start 22'"
+ok "goes on without clear corners" "in_ nokey/logs/bar.log 'refused: 22' && in_ nokey/logs/bar.log shown"
+ok "asleep while hidden: 5 times shown, the screen asked about 40 times or less in between" "[ \$(sed -n 's/.*hidden \([0-9]*\) .*/\1/p' $W/plain/gf.txt) -le 40 ]"
+cat "$W/scripts.txt"
+[ $bad = 0 ] && [ $sr = 0 ]

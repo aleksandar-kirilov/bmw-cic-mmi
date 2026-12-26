@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- VolBar.so gives HmiMain no app, so this page is not shown; the manifest needs the file. -->
+<pluginApps>
+  <pluginApp applicationType="Multimedia" applicationWeight="0" text="Volume bar">
+    <actions>
+      <hmiAction id="10" target="20" />
+    </actions>
+    <models />
+    <hmiStates>
+      <hmiState id="20" text="Volume bar">
+        <components />
+      </hmiState>
+    </hmiStates>
+  </pluginApp>
+</pluginApps>
