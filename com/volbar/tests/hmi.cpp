@@ -10,7 +10,7 @@
 #include <unistd.h>
 #define EXPORT __attribute__((visibility("default")))
 struct Msg { unsigned a; unsigned char block, x; unsigned short fn; unsigned char op, pad[7]; unsigned data; unsigned b; unsigned len; };
-static pthread_t hmi; static int marked, notified, wrong_thread, handled; static bool wants_ask;
+static pthread_t hmi; static int asked_since, marked, notified, wrong_thread, handled; static bool wants_ask;
 struct EXPORT Base {                           // entry n of the vtable symbol is virtual n - 2
     unsigned char f[180];                      // from +4 on
     virtual void v2() {} virtual void v3() {} virtual void v4() {}
@@ -18,7 +18,7 @@ struct EXPORT Base {                           // entry n of the vtable symbol i
     virtual void v6() {} virtual void v7() {}
     virtual int in(Msg *) { return 1; }        // 8
     virtual void v9() {} virtual void v10() {} virtual void v11() {} virtual void v12() {} virtual void v13() {} virtual void v14() {}
-    virtual int notify() { ++notified; if (getenv("MARK") && access(getenv("MARK"), 0) == 0) ++marked; if (!pthread_equal(pthread_self(), hmi)) ++wrong_thread; return 1; }  // 15
+    virtual int notify() { ++notified; asked_since = 1; if (getenv("MARK") && access(getenv("MARK"), 0) == 0) ++marked; if (!pthread_equal(pthread_self(), hmi)) ++wrong_thread; return 1; }  // 15
     unsigned &at(int o) { return *(unsigned *)((char *)this + o); }
     int take(Msg *m) { ++handled; if (m->op == 12) { at(100) = 1; memcpy((char *)this + 124, (void *)m->data, m->len); } return 7; }
 };
@@ -26,11 +26,15 @@ struct EXPORT CPxyVehicle { struct EXPORT CDippedBeam : Base { int in(Msg *m); }
 struct EXPORT CPxyAudioMaster {
     struct EXPORT CVolumeActual : Base { int in(Msg *m); };
     struct EXPORT CAMGenVolume : Base { int in(Msg *m); };
-    struct EXPORT CStrange { virtual void a() {} virtual void b() {} int x; };     // another base: must not be hooked
+    struct EXPORT CAudioMasterControl { virtual void a() {} virtual void b() {} int x; };     // another base: must not be hooked
     unsigned head[30];
     void setVolume(int);
 };
 void CPxyAudioMaster::setVolume(int) {}
+struct Entry { unsigned short id, x; unsigned state; };
+struct EXPORT CPxyConnectionMaster { struct EXPORT CHighSyncConnectionTableExt : Base { int in(Msg *m); }; };
+// decodes into the count at +116 and the entries' address at +132, as HmiMain
+int CPxyConnectionMaster::CHighSyncConnectionTableExt::in(Msg *m) { ++handled; at(100) = 1; *((unsigned char *)this + 116) = m->len / 8; at(132) = m->data; return 9; }
 int CPxyVehicle::CDippedBeam::in(Msg *m) { return take(m); }
 int CPxyVehicle::CCarSpeed::in(Msg *m) { return take(m); }
 int CPxyAudioMaster::CVolumeActual::in(Msg *m) { return take(m); }
@@ -76,15 +80,22 @@ int main(int argc, char **argv)
     heap = (char *)aligned_alloc(4096, HEAP); memset(heap, 0, HEAP);
     CPxyAudioMaster *p = new (heap + 4096) CPxyAudioMaster; memset(p, 0, sizeof *p); p->head[22] = 2; p->head[13] = 1;
     Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
-    Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CStrange;
+    Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
+    Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500); Entry *e = (Entry *)(heap + 24576);
+    e[0].id = 0x80; e[0].state = 1; e[1].id = 0x12; e[1].state = 1;
     pthread_create(&t, 0, load, argv[1]);
     unsigned char d[4]; Msg m; memset(&m, 0, sizeof m); m.op = 12; m.block = 0x22; m.data = (unsigned)d;
     // 20 s of life: the car's speed all the time, the knob in between
     for (i = 0; i < 200; ++i) {
         usleep(100000);
+        if (s == 5 && i == 100) { asked_since = 0; usleep(6000000); }       // the car slept: nobody is told any more
+        if (s == 4) {   // a source change at 70, muted 100..130; the table is told by HmiMain unasked
+            int n = i == 30 || i == 73 || i == 130 ? 1 : i == 70 || i == 100 ? 2 : 0; Msg q; memset(&q, 0, sizeof q); q.op = 12; q.data = (unsigned)e; q.len = 8 * n;
+            if (n) { printf("table %d at %d\n", n, i); if (tab->in(&q) != 9) ++bad; ++sent; }
+        }
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
         if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
-            if (s == 2 && !notified) break;
+            if ((s == 2 || s == 5) && !asked_since) break;
             v += (i / 50) & 1 ? -1 : 2; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent;
             d[0] = v; m.fn = 0x413; m.len = 1; if (gen->in(&m) != 8) ++bad; ++sent;
             usleep(80000);

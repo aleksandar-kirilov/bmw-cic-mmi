@@ -17,6 +17,9 @@
 #define VB_DATA 16
 #define VB_PROP 32
 #define VB_PROP_AT 116                         /* the property's bytes kept: from here on in HmiMain's object */
+#define VB_TABLE "Connections"                 /* the audio connections; its prop[]: count, then id (2 bytes) and state each */
+#define VB_TABLE_MAX 10
+#define VB_MUTED (VB_PROP - 1)                 /* its prop[] there: 1 while HmiMain lists the mute connection */
 #define OP_STATUS 12                           /* MOST: the value */
 
 struct vb_event {
@@ -31,6 +34,8 @@ struct vb_shared {
     u32 sem[8];                                /* sem_t: 8 bytes on QNX, 16 in the tests */
     volatile u32 head;                         /* events ever written */
     volatile u32 dropped;
+    volatile u32 asks;                         /* how often CVolumeActual was asked to report changes */
+    volatile int ask_why, ask_rc;              /* the last one: 0 or why not; HmiMain's answer */
     char names[VB_NAMES][VB_NAME_LEN];
     struct vb_event ring[VB_RING];
 };

@@ -11,14 +11,14 @@ D=$R/mnt/hbdebug/volbar
 ST=$D/state
 GO=$R/tmp/volbar.go
 PIDF=$R/tmp/volbar.pid
-SETTLE=${SETTLE:-35}
+SETTLE=${SETTLE:-20}
 GOOD=${GOOD:-90}
 exec </dev/null >>"$D/logs/start.log" 2>&1
 trap "" HUP
 rm -f "${GO:?}"
-cores() { # names and sizes; no dates: the CIC's clock is set some time after its start
+cores() { # HmiMain's and the bar's own dumps: the CIC writes other files there at every start. No dates: its clock is set late
     ls -l "$R/mnt/hbdebug/core" 2>/dev/null | while read A B C E SIZE M DAY T NAME; do
-        [ -n "$NAME" ] && echo "$SIZE $NAME"
+        case "$NAME" in HmiMain* | volbar*) echo "$SIZE $NAME" ;; esac
     done
 }
 new_core() { [ -f "$ST/cores" ] && [ "$(cores)" != "$(cat "$ST/cores")" ]; }
@@ -31,7 +31,6 @@ hold() {
     exit 0
 }
 echo "== start"
-date
 [ -f "$D/off" ] && { echo "off"; exit 0; }
 [ -f "$ST/held" ] && { echo "held off since an earlier start: install again from the stick"; exit 0; }
 new_core && hold "a new crash dump since the last start"

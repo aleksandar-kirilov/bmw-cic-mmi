@@ -1,4 +1,5 @@
-/* Which byte of CVolumeActual's message is the volume? Not known for any build yet, so it is learned from the knob: the one
+/* Which byte of CVolumeActual's message is the volume? On the first CIC tried it is the only one there is (0..60). A longer
+ * message is learned from the knob: the one
  * byte that moves in small steps while everything else in the message stays. Two such steps in a row settle it; the bar keeps
  * it in learned.txt for the next start. */
 #ifndef VB_LEARN_H
@@ -13,6 +14,7 @@ static int learn_take(struct learn *l, const struct vb_event *e)
 {
     int i, n = e->len < VB_DATA ? e->len : VB_DATA, moved = -1, many = 0;
     if (e->op != OP_STATUS || !n) return -1;
+    if (n == 1 && !l->settled) { l->settled = 1; l->len = 1; l->at = 0; }
     if (l->settled) return n > l->at && e->len == l->len && e->data[l->at] <= VOLUME_TOP ? e->data[l->at] : -1;
     if (l->have && l->len == e->len) {
         for (i = 0; i < n; ++i) if (e->data[i] != l->last[i]) { ++many; moved = i; }

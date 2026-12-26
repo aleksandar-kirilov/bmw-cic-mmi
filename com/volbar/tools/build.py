@@ -97,7 +97,9 @@ def main():
     script = (ROOT / 'installer/copie_scr.plain.sh').read_text().replace('@VERSION@', version).encode()
     (usb / 'copie_scr.sh').write_bytes(transform(script))
     (usb / 'README.txt').write_bytes((ROOT / 'installer/README.txt').read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
-    (pay / 'set/demo.on').write_text('1\n')
+    for f in (pay / 'set').iterdir():          # no switch set
+        f.unlink()
+    (pay / 'set/README.txt').write_bytes(b'See README.txt\r\n')
     z = out / f'volbar-{version}.zip'
     with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED) as a:
         for p in sorted(usb.rglob('*')):

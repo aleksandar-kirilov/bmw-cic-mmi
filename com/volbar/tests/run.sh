@@ -19,7 +19,7 @@ car() {
     mkdir -p "$d/logs" "$d/state" "$d/shots"
     for f; do echo "${f#*=}" >"$d/${f%%=*}"; done
     local F=(-m4 -ml -O2 -std=gnu99 -fno-strict-aliasing -ffreestanding -DVB_TEST -DVB_VERSION=\"test\" "-DVB_DIR=\"$d\""
-        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DCARPLAY_ON=\"$d/route\"" -DWAIT_FOR_VALUE_S=4 -DASK_WATCH_S=2)
+        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DCARPLAY_ON=\"$d/route\"" -DASK_WATCH_S=2)
     sh4-linux-gnu-gcc "${F[@]}" -fPIC -shared -o "$d/hook.so" src/volhook.c
     sh4-linux-gnu-gcc "${F[@]}" -c src/volbar.c -o "$d/vb.o"
     sh4-linux-gnu-gcc -o "$d/volbar" "$d/vb.o" "$W/gf.o" -lrt
@@ -37,6 +37,7 @@ car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=1
 car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
 car camera 1 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
 car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
+car mute 4 "" & car sleep 5 "" &
 
 scripts() {
 # ---------- the scripts ----------
@@ -66,18 +67,20 @@ ok "install" "stick && [ -f $PL/VolBar.so ] && [ -f $H/volbar ] && [ ! -f $H/off
 ok "flash read only again" "tail -1 $C/mounts | grep -q -- -ur"
 ok "the same stick again: nothing to do, no restart" "stick && [ \$(boots) = 1 ]"
 ok "a good start" "begin && [ -f $C/tmp/volbar.go ] && [ ! -f $H/state/starting ] && [ ! -f $H/state/held ]"
-echo old >"$C/mnt/hbdebug/core/other.core"; begin; stick; begin
+echo old >"$C/mnt/hbdebug/core/HmiMain.core"; begin; stick; begin
 begin 4 & P=$!; sleep 6
 ok "the stick while a start is under way: that start is still fine" "stick; wait $P; [ ! -f $H/state/held ] && begin && [ -f $C/tmp/volbar.go -o -f $C/dev/shmem/volbar.go ]"
-stick; begin; touch -t 200801010000 "$C/mnt/hbdebug/core/other.core"
+stick; begin; touch -t 200801010000 "$C/mnt/hbdebug/core/HmiMain.core"
 ok "the CIC's clock jumps: not taken for a crash" "begin; [ ! -f $H/state/held ]"
+echo "$RANDOM$RANDOM more" >>"$C/mnt/hbdebug/core/CarmineRegisterDump.log"
+ok "the CIC's own files there: not taken for a crash" "begin; [ ! -f $H/state/held ]"
 (begin 30 & P=$!; sleep 7; kill $P) 2>/dev/null || true
 ok "a start cut short is tried once more" "[ -f $H/state/starting ] && begin && [ ! -f $H/state/held ]"
 : >"$H/state/starting"; : >"$H/state/retry"
 ok "two in a row: held off" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
 ok "stays held off" "begin; [ ! -f $C/tmp/volbar.go ]"
 ok "the stick starts it again and brings the logs" "stick && [ ! -f $H/state/held ] && [ -f $C/fs/usb0/VBLOGS/2/start.log ]"
-begin; echo new >"$C/mnt/hbdebug/core/HmiMain.core"
+begin; echo newer >"$C/mnt/hbdebug/core/HmiMain.core"
 ok "a new crash dump: held off at once" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
 : >"$C/fs/usb0/VOLBAR/set/off"
 ok "off by the stick" "stick; begin; [ -f $H/off ] && [ ! -f $C/tmp/volbar.go ]"
@@ -95,17 +98,18 @@ scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
 sr=0; wait $SP || sr=1
 wait
 
-for n in plain ask flood noask light dark camera small steal demo again nokey; do
+for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep; do
     ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
 done
 sh4-linux-gnu-gcc -m4 -ml -O1 -ffreestanding -fno-pic -no-pie -nostdlib -static -Wl,-e,_start -o "$W/entry" src/start.S tests/entry.c -lgcc
 ok "the program's entry" "qemu-sh4 $W/entry a b; [ \$? = 42 ]"
-ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CStrangeE.*NOT hooked'"
+ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CAudioMasterControl .*NOT hooked'"
 ok "the build is in the log" "in_ plain/logs/hook.log 'HmiMain CIC_L6_9999'"
 ok "learned and shown" "in_ plain/logs/bar.log 'learned: CVolumeActual byte 1' && in_ plain/logs/bar.log 'shown, layer 7' && in_ plain/logs/bar.log hidden"
-ok "not asked when values come" "in_ plain/logs/hook.log 'comes by itself' && in_ plain/hmi.txt 'notified 0'"
+ok "mute: the crossed loudspeaker, then the volume again; not for a moment's mute" "[ \$(grep -c '^[0-9]* muted$' $W/mute/logs/bar.log) = 1 ] && [ \$(grep -c 'not muted' $W/mute/logs/bar.log) = 2 ]"
+ok "asked again after the car slept, and shown then" "in_ sleep/hmi.txt 'notified 2' && sed '1,/asked for changes, time 2/d' $W/sleep/logs/bar.log | grep -q shown"
 ok "asked once, on HmiMain's thread, and shown then" "in_ ask/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ ask/logs/hook.log 'asking is over' && in_ ask/logs/bar.log 'shown' && [ ! -f $W/ask/state/ask.run ]"
 ok "not asked again after a bad end" "in_ noask/hmi.txt 'notified 0' && in_ noask/logs/hook.log 'ended badly'"
 ok "500 messages at once: the last volume is right" "grep 'volume ' $W/flood/logs/bar.log | tail -1 | grep -q \" \$(sed -n 's/.*last volume //p' $W/flood/hmi.txt) of\""

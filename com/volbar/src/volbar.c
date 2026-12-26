@@ -41,8 +41,10 @@ int gf_draw_flush(void *);
 #define BGRA 0x1420
 #define PASSIVE 1                              /* layermanager owns the layers */
 #define SHOW_MS 3000
-#define TICK_MS 50
-#define TOP_DEFAULT 62
+#define TICK_MS 15                             /* while it is up: messages; the layer every LOOK_MS */
+#define LOOK_MS 50
+#define MUTE_MS 600                            /* the table lists mute for a moment at each change of the source */
+#define TOP_DEFAULT 60
 #define LEARNED VB_DIR "/learned.txt"
 #ifndef CARPLAY_ON
 #define CARPLAY_ON "/dev/shmem/cpl.route"      /* the CarPlay plugin: there while it holds the video route */
@@ -250,6 +252,8 @@ static void look_after(int v, int top)         /* while it is up */
 static struct vb_shared *S;
 static struct learn L[VB_NAMES];
 static int volume = -1, by = -1, top = TOP_DEFAULT;
+static int listed = -1, muted = -1;            /* mute in HmiMain's table: now, and once it has stayed; -1 unknown */
+static u32 listed_ms;
 
 static void log_event(const struct vb_event *e)
 {
@@ -261,7 +265,8 @@ static void log_event(const struct vb_event *e)
     u32 n, i, m = e->len < VB_DATA ? e->len : VB_DATA;
     int same = have[e->id] && p->fn == e->fn && p->op == e->op && p->len == e->len && p->valid == e->valid;
     for (i = 0; same && i < VB_DATA; ++i) same = p->data[i] == e->data[i];
-    for (i = 0; same && i < VB_PROP; ++i) same = p->prop[i] == e->prop[i];
+    /* the object's own bytes: the rest of them is other data, different in each of HmiMain's three objects of a class */
+    if (equal(S->names[e->id], VB_TABLE)) for (i = 0; same && i < VB_PROP; ++i) same = p->prop[i] == e->prop[i];
     if (same) { ++again[e->id]; return; }
     n = put_s(b, 0, "message "); n = put_s(b, n, S->names[e->id]);
     n = put_s(b, n, " at "); n = put_u(b, n, e->ms);
@@ -317,10 +322,14 @@ static int take(const struct vb_event *e)      /* 1: the volume changed */
     int v, before, rank;
     if (e->id >= VB_NAMES) return 0;
     log_event(e);
+    if (equal(S->names[e->id], VB_TABLE)) {
+        if (e->valid && e->prop[VB_MUTED] != listed) { listed = e->prop[VB_MUTED]; listed_ms = now_ms(); }
+        return 0;
+    }
     rank = equal(S->names[e->id], "CVolumeActual") ? 2 : equal(S->names[e->id], "CAMGenVolume") ? 1 : 0;
     if (!rank) return 0;
     if (!asked[e->id]) { asked[e->id] = 1; use_learned(e->id); }
-    before = L[e->id].settled;
+    before = L[e->id].settled || e->len == 1;  /* nothing to learn from one byte */
     v = learn_take(&L[e->id], e);
     if (v < 0) return 0;
     if (!before) keep_learned(e->id);
@@ -335,6 +344,15 @@ static int take(const struct vb_event *e)      /* 1: the volume changed */
     if (v > top) top = v;
     say2("volume ", v, " of ", top);
     return 1;
+}
+
+static int mute_changed(void)                  /* 1: it has just been muted or unmuted, and stays so */
+{
+    int before = muted;
+    if (listed == muted || now_ms() - listed_ms < MUTE_MS) return 0;
+    muted = listed;
+    say(muted ? "muted" : "not muted");
+    return before >= 0;                        /* the first is what it was */
 }
 
 static int make_shared(void)
@@ -371,8 +389,8 @@ int main(void)
     void *dev = 0, *libc;
     int (*wait)(void *);
     char b[200];
-    u32 done = 0, until = 0, lost = 0, n;
-    int i, rc;
+    u32 done = 0, until = 0, lost = 0, looked = 0, asks = 0, n;
+    int i, rc, level = 0;                      /* what the bar shows */
     for (i = 3; i < 200; ++i) close(i);        /* HmiMain's, come down through the shell */
     old_logs();
     lg = open(LOG_FILE, O_WR | O_CREATE | O_TRUNCATE, 0644);
@@ -415,15 +433,17 @@ int main(void)
     for (;;) {
         if (!shown) {
             if (lg >= 0) fsync(lg);
-            while (S->head == done) wait(S->sem);                  /* asleep here nearly all of the time */
+            while (S->head == done && S->asks == asks && listed == muted) wait(S->sem); /* asleep here nearly all of the time */
         }
         if (S->head - done > VB_RING) { say2("messages lost: ", (int)(S->head - done - VB_RING), 0, 0); done = S->head - VB_RING; }
         for (i = 0; S->head != done; ++done) i |= take(&S->ring[done & (VB_RING - 1)]);
         if (S->dropped != lost) { lost = S->dropped; say2("messages dropped: ", (int)lost, 0, 0); }
-        if (i && !rc) { show(volume, top); until = now_ms() + SHOW_MS; }
-        if (!shown) continue;
-        if ((int)(now_ms() - until) >= 0) { hide("hidden"); continue; }
-        usleep(TICK_MS * 1000);
-        if (S->head == done) look_after(volume, top);
+        if (S->asks != asks) { asks = S->asks; say2("asked for changes, time ", (int)asks, ", answer ", S->ask_rc); }
+        if (i) level = volume;
+        if (mute_changed() && volume >= 0) { level = muted ? 0 : volume; i = 1; }
+        if (i && !rc) { show(level, top); looked = now_ms(); until = looked + SHOW_MS; }
+        if (shown && (int)(now_ms() - until) >= 0) hide("hidden");
+        if (shown || listed != muted) usleep(TICK_MS * 1000);
+        if (shown && S->head == done && now_ms() - looked >= LOOK_MS) { looked = now_ms(); look_after(level, top); }
     }
 }

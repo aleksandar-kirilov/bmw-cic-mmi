@@ -1,14 +1,16 @@
-/* libvolhook.so, loaded into HmiMain by VolBar.so: is told of every message for HmiMain's audio master, by HmiMain itself.
+/* libvolhook.so, loaded into HmiMain by VolBar.so: is told of the volume and of mute by HmiMain itself.
  *
- * HmiMain has one object per value of the audio master (CPxyAudioMaster::CVolumeActual and others). A value comes in through
- * entry 8 of the object's vtable, as for the CarPlay plugin's GPS and button hooks. That entry is replaced by hook(), which
- * calls HmiMain's own function first, copies the message into shared memory and wakes the bar. Nothing is polled.
+ * HmiMain has one object per value (CPxyAudioMaster::CVolumeActual and others). A value comes in through entry 8 of the
+ * object's vtable. That entry is replaced by hook(), which calls HmiMain's own function first, copies the message into
+ * shared memory and wakes the bar. Nothing is polled.
  *
  * No addresses of a build in here: the classes are found by name in HmiMain's own symbol table, and an entry is only
  * replaced when the class has the same base as CPxyVehicle::CDippedBeam (entries 5 and 15 are the base's own).
  *
- * HmiMain only gets a value it asked for. If CVolumeActual has none 20 s after the start, its object is looked for once
- * and asked to report changes (entry 15, HmiMain's own function), on the HMI thread. */
+ * HmiMain does not ask the car for the volume (seen on a CIC: no message until asked, then each step within a few ms). So
+ * its object is looked for once and asked to report changes (entry 15, HmiMain's own function), on the HMI thread: hook()
+ * does it when some value comes in, the car's speed for one. It asks again when the values were silent for a while or the
+ * proxy was not connected, as after the car slept. */
 #include "shared.h"
 
 #define E_ADD 5
@@ -21,10 +23,14 @@
 #define PROXY_LINK 52
 #define PROXY_STATE 88                         /* 2 = connected */
 #define ASK_MARK VB_DIR "/state/ask.run"       /* there while asking: found at a start, asking ended badly */
-#ifndef WAIT_FOR_VALUE_S
-#define WAIT_FOR_VALUE_S 20               /* seconds */
-#define ASK_WATCH_S 15
+#ifndef ASK_WATCH_S
+#define ASK_WATCH_S 15                         /* the mark stays that long after the first time */
 #endif
+#define SILENT_MS 5000                         /* no value for so long: the car may have slept, ask again */
+#define ASK_GAP_MS 3000
+#define MUTE_ID 0x12                           /* the connection that mutes (as in the CarPlay plugin's hsct_resolve.h) */
+#define TABLE_COUNT 116                        /* the connection table's object: how many, and where */
+#define TABLE_ENTRIES 132
 #define DONORS 6
 #define LOG_MAX 1000000                        /* hook.log starts anew */
 
@@ -32,14 +38,16 @@ int devctl(int, int, void *, u32, int *);
 typedef int (*in_fn)(void *, void *);
 typedef int (*notify_fn)(void *);
 
-static struct hooked { u32 vptr; in_fn orig; u32 *slot; u32 object; volatile u32 seen; int same_base; } H[VB_NAMES + DONORS];
+static struct hooked { u32 vptr; in_fn orig; u32 *slot; u32 object; volatile u32 seen; } H[VB_NAMES + DONORS];
 static int nh, ndonor0;                        /* H[ndonor0..nh): only lend the HMI thread, for asking */
+static int table = -1;                         /* the connection table's class */
 static struct vb_shared *S;
 static int (*post)(void *);
 static volatile u8 busy;
 static int lg = -1, volume = -1;
-static volatile int ask;                       /* 1 wanted, 2 running, 3 done */
-static volatile int ask_rc, ask_why;
+static volatile int may_ask, asked;            /* set by our thread; set once it worked */
+static volatile u32 last_call, last_ask;
+static volatile int want;
 
 /* ---------- on HmiMain's thread: no files, no waiting ---------- */
 
@@ -53,6 +61,20 @@ static int take_lock(void)                     /* 1 = ours */
 static int readable(u32 a) { return a >= 0x07000000u && a < 0x70000000u; }
 static u32 word(u32 a) { return *(volatile u32 *)a; }
 
+static void table_of(u32 self, struct vb_event *e) /* 8 bytes an entry: id, state */
+{
+    u32 n = *(volatile u8 *)(self + TABLE_COUNT), a = word(self + TABLE_ENTRIES), i, c;
+    for (i = 0; i < VB_PROP; ++i) e->prop[i] = 0;
+    if (!e->valid || !readable(a) || (a & 3)) { e->valid = 0; return; }
+    e->prop[0] = (u8)n;
+    for (i = 0; i < n; ++i) {
+        c = *(volatile u16 *)(a + 8 * i);
+        if (c == MUTE_ID) e->prop[VB_MUTED] = 1;
+        if (i >= VB_TABLE_MAX) continue;
+        e->prop[1 + 3 * i] = (u8)(c >> 8); e->prop[2 + 3 * i] = (u8)c; e->prop[3 + 3 * i] = (u8)word(a + 8 * i + 4);
+    }
+}
+
 static void note(int id, u32 self, struct vb_event *e)
 {
     u32 i, n;
@@ -61,7 +83,8 @@ static void note(int id, u32 self, struct vb_event *e)
     e->self = self;
     e->ms = now_ms();
     e->valid = word(self + AT_VALID) != 0;
-    for (i = 0; i < VB_PROP; ++i) e->prop[i] = ((volatile u8 *)self)[VB_PROP_AT + i];
+    if (id == table) table_of(self, e);
+    else for (i = 0; i < VB_PROP; ++i) e->prop[i] = ((volatile u8 *)self)[VB_PROP_AT + i];
     n = S->head;
     S->ring[n & (VB_RING - 1)] = *e;
     __asm__ __volatile__("" : : : "memory");
@@ -70,19 +93,29 @@ static void note(int id, u32 self, struct vb_event *e)
     post(S->sem);
 }
 
-static void do_ask(void)
+static int connected(void)                     /* CVolumeActual's proxy; -1: the object is not what it was */
 {
     u32 o = H[volume].object, p;
-    ask = 2;
-    ask_why = 1;
-    if (o && word(o) == H[volume].vptr && readable(p = word(o + AT_PROXY)) && !(p & 3)) {
-        ask_why = 2;
-        if (word(p + PROXY_STATE) == 2 && word(p + PROXY_LINK)) {
-            ask_why = 0;
-            ask_rc = ((notify_fn)((u32 *)(H[volume].vptr - 8))[E_NOTIFY])((void *)o);
-        }
-    }
-    ask = 3;
+    if (!o || word(o) != H[volume].vptr || !readable(p = word(o + AT_PROXY)) || (p & 3)) return -1;
+    return word(p + PROXY_STATE) == 2 && word(p + PROXY_LINK);
+}
+
+static void ask_if_due(void)
+{
+    u32 t = now_ms();
+    int c = connected();
+    if (t - last_call > SILENT_MS || c != 1) want = 1;
+    last_call = t;
+    if (!want || t - last_ask < ASK_GAP_MS || !take_lock()) return;
+    last_ask = t;
+    S->ask_why = 1 - c;
+    if (c == 1) want = 0;
+    busy = 0;                                  /* before the call: the value may come from within it */
+    if (c != 1) return;
+    S->ask_rc = ((notify_fn)((u32 *)(H[volume].vptr - 8))[E_NOTIFY])((void *)H[volume].object);
+    asked = 1;
+    ++S->asks;
+    post(S->sem);
 }
 
 static int hook(void *self, void *message)
@@ -101,7 +134,7 @@ static int hook(void *self, void *message)
     }
     rc = H[id].orig(self, message);
     if (id < ndonor0 && m) { ++H[id].seen; note(id, (u32)self, &e); }
-    if (ask == 1) do_ask();
+    if (may_ask) ask_if_due();
     return rc;
 }
 
@@ -175,45 +208,31 @@ static int add(u32 *vt, u32 bytes, const char *name, int donor)
 
 static void find_classes(void)
 {
-    static const char master[] = "_ZTVN15CPxyAudioMaster";
+    static const struct { const char *symbol, *name; } wanted[] = {
+        {"_ZTVN15CPxyAudioMaster13CVolumeActualE", "CVolumeActual"},
+        {"_ZTVN15CPxyAudioMaster12CAMGenVolumeE", "CAMGenVolume"},
+        {"_ZTVN20CPxyConnectionMaster27CHighSyncConnectionTableExtE", VB_TABLE},
+        /* only for the log: who else is told when the volume knob is pushed? */
+        {"_ZTVN15CPxyAudioMaster19CAudioMasterControlE", "CAudioMasterControl"},
+        {"_ZTVN15CPxyAudioMaster30CAudioMasterComfortMuteControlE", "CAudioMasterComfortMuteControl"},
+        {"_ZTVN17CPxyCECenterStack20CAudioVolumeButtonCSE", "CAudioVolumeButtonCS"},
+        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"}};
     static const char *const donor[DONORS] = {
         "_ZTVN11CPxyVehicle9CCarSpeedE", "_ZTVN11CPxyVehicle10CCarSpeed2E", "_ZTVN11CPxyVehicle7CDimmerE",
         "_ZTVN11CPxyVehicle13CLCDLuminanceE", "_ZTVN11CPxyVehicle13CEngineStatusE", "_ZTVN11CPxyVehicle8CMileageE"};
-    char b[260];
-    u32 i, n, told = 0;
-    int k;
-    for (i = 1; i < nsyms; ++i) {
-        const struct sym *y = &syms[i];
-        const char *s = strings + y->name;
-        if (!y->section || !y->value) continue;
-        if ((y->info & 15) == 2) {             /* functions: only their names, for later */
-            if (told < 300 && has(s, "AudioMaster") && has(s, "olume") && starts(s, "_Z")) {
-                for (n = 0; s[n] && n < 200; ++n) ;
-                if (n == 200) continue;
-                n = put_s(b, 0, "function "); n = put_x(b, n, abs_of(y->value), 8); b[n++] = ' ';
-                line(b, put_s(b, n, s)); ++told;
+    u32 i, k;
+    int v;
+    for (k = 0; k < sizeof wanted / sizeof wanted[0]; ++k)
+        for (i = 1; i < nsyms; ++i) {
+            if (!syms[i].section || !syms[i].value || !equal(strings + syms[i].name, wanted[k].symbol)) continue;
+            v = nh;
+            if (add((u32 *)abs_of(syms[i].value), syms[i].size, wanted[k].name, 0)) {
+                S->names[v][put_s(S->names[v], 0, wanted[k].name)] = 0;
+                if (k == 0) volume = v;
+                if (k == 2) table = v;
             }
-            continue;
+            break;
         }
-        if (!starts(s, "_ZTVN")) continue;
-        if (!starts(s, master)) {
-            if (told < 300 && (has(s, "Volume") || has(s, "Mute"))) {
-                for (n = 0; s[n] && n < 200; ++n) ;
-                if (n == 200) continue;
-                line(b, put_s(b, put_s(b, 0, "other class "), s)); ++told;
-            }
-            continue;
-        }
-        if (nh >= VB_NAMES) { say("more classes than there is room for"); break; }
-        s += sizeof master - 1;
-        while (*s >= '0' && *s <= '9') ++s;    /* the length in front of the name */
-        if (add((u32 *)abs_of(y->value), y->size, s, 0)) {
-            k = nh - 1;
-            for (n = 0; s[n] && s[n + 1] && n < VB_NAME_LEN - 1; ++n) S->names[k][n] = s[n];
-            S->names[k][n] = 0;
-            if (equal(S->names[k], "CVolumeActual")) volume = k;
-        }
-    }
     ndonor0 = nh;
     for (i = 1; i < nsyms; ++i)
         for (k = 0; k < DONORS; ++k)
@@ -247,10 +266,10 @@ static int proc_open(void)
     b[put_s(b, n, "/as")] = 0;
     return open(b, O_RD);
 }
-static void search(int objects)                /* 1: the classes' objects, 0: the build's name */
+static void search(int objects)                /* 1: CVolumeActual's object, 0: the build's name */
 {
     int fd = proc_open(), n = 0, i, k, found = 0;
-    u32 kb = 0, at, o, w, lo = ~0u, hi = 0, end;
+    u32 kb = 0, at, o, w, end;
     char b[160];
     if (fd < 0 || devctl(fd, 0x40300802 /* DCMD_PROC_MAPINFO */, maps, sizeof maps, &n) != 0) {
         say("no list of HmiMain's memory");
@@ -258,8 +277,7 @@ static void search(int objects)                /* 1: the classes' objects, 0: th
         return;
     }
     if (n > MAPS) n = MAPS;
-    for (k = 0; k < ndonor0; ++k) { if (H[k].vptr < lo) lo = H[k].vptr; if (H[k].vptr > hi) hi = H[k].vptr; }
-    for (i = 0; i < n && kb < 98304 && !(found && !objects); ++i) {
+    for (i = 0; i < n && kb < 98304 && !found; ++i) {
         const u32 *m = maps + i * 12;          /* address (64 bit), size (64 bit), flags */
         if (m[1] || m[3] || (m[4] & 0x11000)) continue;            /* MAP_PHYS, MAP_STACK */
         if (objects ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
@@ -270,26 +288,26 @@ static void search(int objects)                /* 1: the classes' objects, 0: th
             for (o = 0; o + 4 <= want; o += 4) {
                 w = chunk[o >> 2];
                 if (!objects) {                /* "CIC_L6_1107_Release B1107-..." */
-                    if (w != 0x5f434943u || ((u8 *)chunk)[o + 4] != 'L' || o + 100 > want) continue;
+                    if (w != 0x5f434943u || ((u8 *)chunk)[o + 4] != 'L' || ((u8 *)chunk)[o + 5] > '9' || o + 100 > want) continue;
                     k = (int)put_s(b, 0, "HmiMain ");
                     for (w = 0; w < 90; ++w) { char c = ((char *)chunk)[o + w]; if (c < ' ' || c > '~') break; b[k++] = c; }
                     line(b, (u32)k);
                     found = 1;
                     break;
                 }
-                if (w < lo || w > hi) continue;
-                for (k = 0; k < ndonor0 && H[k].vptr != w; ++k) ;
+                if (w != H[volume].vptr) continue;
                 w = at + o;
-                if (k == ndonor0 || found >= 100) continue;
                 if ((w >= (u32)H && w < (u32)(H + VB_NAMES + DONORS)) || (w >= (u32)chunk && w < (u32)chunk + CHUNK)) continue;
                 /* the copy may be old by now: read again, and still not touched directly */
-                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != H[k].vptr) continue;
-                if ((one[AT_PROXY / 4] && !readable(one[AT_PROXY / 4])) || (one[AT_PROXY / 4] & 3)) continue;
-                ++found;
-                describe(k, w, one);
-                if (!H[k].object) H[k].object = w;
+                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != H[volume].vptr) continue;
+                /* copies of old objects are on stacks and in freed memory */
+                if (!readable(one[AT_PROXY / 4]) || (one[AT_PROXY / 4] & 3) || one[AT_VALID / 4] > 1 || (one[AT_FN / 4] & 0xf000)) continue;
+                found = 1;
+                describe(volume, w, one);
+                H[volume].object = w;
+                break;
             }
-            if (found && !objects) break;
+            if (found) break;
             usleep(3000);
         }
     }
@@ -302,38 +320,30 @@ static void ask_for_changes(void)
 {
     char b[80];
     int fd, i;
-    u32 n;
     if (volume < 0) { say("no CVolumeActual to ask"); return; }
+    for (i = 0; i < 12 && !H[volume].object; ++i) { if (i) usleep(5000000); search(1); } /* made late: look again */
     if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
-    if (word(H[volume].object + AT_VALID)) { say("CVolumeActual has a value: HmiMain is told already"); return; }
-    if (!word(H[volume].object + AT_PROXY)) { say("CVolumeActual was not added to its proxy: not asked"); return; }
     if (access(ASK_MARK, 0) == 0) { say("asking ended badly at an earlier start: not asked"); return; }
     if ((fd = open(ASK_MARK, O_WR | O_CREATE | O_TRUNCATE, 0644)) < 0) { say("no mark, not asked"); return; }
     write(fd, "1\n", 2); fsync(fd); close(fd);
-    ask = 1;
-    for (i = 0; i < 1200 && ask != 3; ++i) usleep(100000);          /* the car speaks up within seconds */
-    if (ask != 3) { ask = 0; usleep(200000); }
-    if (ask != 3) say("asking: no message came to lend HmiMain's thread");
+    last_ask = now_ms() - ASK_GAP_MS;
+    want = 1;
+    may_ask = 1;                               /* from now on hook() asks, now and whenever it is due */
+    for (i = 0; i < 1200 && !asked; ++i) usleep(100000);
+    if (!asked) line(b, put_i(b, put_s(b, 0, "asking: not yet, reason "), S->ask_why));
     else {
-        n = put_s(b, 0, ask_why ? "asking: not possible, reason " : "asked to be told of changes, answer ");
-        line(b, put_i(b, n, ask_why ? ask_why : ask_rc));
+        line(b, put_i(b, put_s(b, 0, "asked to be told of changes, answer "), S->ask_rc));
         usleep(ASK_WATCH_S * 1000000);         /* still alive: it was fine */
     }
     unlink(ASK_MARK);
     say("asking is over");
 }
 
-static void drop_donors(void)
-{
-    int k;
-    for (k = ndonor0; k < nh; ++k) if (*H[k].slot == (u32)hook) *H[k].slot = (u32)H[k].orig;
-}
-
 __attribute__((visibility("default"))) void volhook_run(void)
 {
     void *self = dlopen(0, NOW), *libc = dlopen(VB_LIBC, NOW);
     u32 *ref;
-    int fd, k, i;
+    int fd, k;
     char b[80];
     if (nh) return;
     lg = open(VB_LOGS "/hook.log", O_WR | O_CREATE | O_APPENDING, 0644);
@@ -354,10 +364,7 @@ __attribute__((visibility("default"))) void volhook_run(void)
     k = (int)put_s(b, 0, "hooked "); line(b, put_i(b, (u32)k, nh));
     if (lg >= 0) fsync(lg);
     search(0);
-    for (i = 0; i < WAIT_FOR_VALUE_S && !(volume >= 0 && H[volume].seen); ++i) usleep(1000000);
-    search(1);
-    if (volume >= 0 && H[volume].seen) say("CVolumeActual comes by itself"); else ask_for_changes();
-    drop_donors();
+    ask_for_changes();
     say("start done");
 out:
     if (lg >= 0) { fsync(lg); close(lg); lg = -1; }
