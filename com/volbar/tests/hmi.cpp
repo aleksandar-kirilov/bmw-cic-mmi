@@ -41,6 +41,9 @@ int CPxyAudioMaster::CVolumeActual::in(Msg *m) { return take(m); }
 int CPxyAudioMaster::CAMGenVolume::in(Msg *m) { return take(m) + 1; }
 EXPORT const char *build = "CIC_L6_9999_Release TEST Build 1";
 
+struct EXPORT CHmiApplicationManager { virtual void a() {} unsigned w[20]; };       // the application in front: +60
+void *operator new(size_t, char *);
+static char appmem[8192]; static char *app_page; static CHmiApplicationManager *mgr; static volatile unsigned *in_front;
 static char *heap; enum { HEAP = 1 << 20 };
 template <class T> static T *made(unsigned at, void *proxy, unsigned fn)
 {
@@ -56,6 +59,7 @@ extern "C" EXPORT int t_read(int fd, void *b, unsigned n)
 {
     if (fd != AS) return read(fd, b, n);
     if (as_at >= (long)heap && as_at + n <= (unsigned long)heap + HEAP) { memcpy(b, (void *)as_at, n); return n; }
+    if (as_at >= (long)app_page && as_at + n <= (unsigned long)app_page + 4096) { memcpy(b, (void *)as_at, n); return n; }
     long s = (long)build & ~4095L;
     if (as_at >= s && as_at + n <= (unsigned long)s + 4096) { memcpy(b, (void *)as_at, n); return n; }
     fprintf(stderr, "BAD read of %lx\n", as_at); return -1;
@@ -68,7 +72,8 @@ extern "C" EXPORT int devctl(int, int c, void *p, unsigned n, int *got)
     m[0] = (unsigned)heap; m[2] = HEAP; m[4] = 0x80302;
     m[12] = (unsigned)build & ~4095u; m[14] = 4096; m[16] = 0x502;
     m[24] = 0x50000000; m[26] = 4096; m[28] = 0x10302;     // a device
-    *got = 3; return 0;
+    m[36] = (unsigned)app_page; m[38] = 4096; m[40] = 0x302;
+    *got = 4; return 0;
 }
 
 static void *load(void *p) { void *l = dlopen((char *)p, RTLD_NOW); if (!l) { puts(dlerror()); exit(3); } ((void (*)())dlsym(l, "volhook_run"))(); return 0; }
@@ -76,6 +81,8 @@ static void *load(void *p) { void *l = dlopen((char *)p, RTLD_NOW); if (!l) { pu
 int main(int argc, char **argv)
 {
     pthread_t t; int s = atoi(argv[2]), bad = 0, sent = 0, v = 20, i;
+    app_page = (char *)(((unsigned)appmem + 4095) & ~4095u);
+    if (s != 9) { mgr = new (app_page + 256) CHmiApplicationManager; in_front = (volatile unsigned *)((char *)mgr + 60); *in_front = s == 6 || s == 8 ? 4 : s == 7 ? 11 : 15; }
     wants_ask = s == 2; hmi = pthread_self();
     heap = (char *)aligned_alloc(4096, HEAP); memset(heap, 0, HEAP);
     CPxyAudioMaster *p = new (heap + 4096) CPxyAudioMaster; memset(p, 0, sizeof *p); p->head[22] = 2; p->head[13] = 1;
@@ -88,6 +95,7 @@ int main(int argc, char **argv)
     // 20 s of life: the car's speed all the time, the knob in between
     for (i = 0; i < 200; ++i) {
         usleep(100000);
+        if (s == 8 && i == 52) *in_front = 11;      // the camera comes while the bar is up
         if (s == 5 && i == 100) { asked_since = 0; usleep(6000000); }       // the car slept: nobody is told any more
         if (s == 4) {   // a source change at 70, muted 100..130; the table is told by HmiMain unasked
             int n = i == 30 || i == 73 || i == 130 ? 1 : i == 70 || i == 100 ? 2 : 0; Msg q; memset(&q, 0, sizeof q); q.op = 12; q.data = (unsigned)e; q.len = 8 * n;

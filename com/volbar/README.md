@@ -1,6 +1,7 @@
 # Volume bar (test version)
 
-Shows the volume on the CIC HIGH's screen for 3 seconds after it changes: over the iDrive menus and over CarPlay. Made for
+Shows the volume on the CIC HIGH's screen for 3 seconds after it changes: over the iDrive menus, films and CarPlay,
+but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** the first version (vb1) showed the bar over the iDrive menus on one CIC HIGH. Over CarPlay, mute and the changes
@@ -13,7 +14,12 @@ since then are only tested here.
 | `src/volbar.c` → `volbar` | its own process | draws on a free hardware layer, keeps the log |
 | `installer/start.sh` | | crash guard: a new crash dump of HmiMain or two unfinished starts hold everything off |
 
-There is no polling: the bar sleeps until a message comes. While it is visible it checks its layer every 50 ms.
+There is no polling: the bar sleeps until a message comes. While it is visible it checks its layer and the application in
+front every 50 ms.
+
+Camera, film and CarPlay share a layer. The number of the application in front, in HmiMain's application manager, tells the
+camera: 11 to 13, as in CarPlay's camera guard. The hook finds the manager by its class; the bar only reads it. If it is not
+found, the bar stays away from any video. **Not confirmed on a car.**
 
 The hook replaces entry 8 (incoming message) in the vtables of a few of HmiMain's classes. It finds them by name, and only
 takes those with the same base as `CPxyVehicle::CDippedBeam`. CarPlay does not hook these. HmiMain's own function always runs

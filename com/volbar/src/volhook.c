@@ -266,7 +266,8 @@ static int proc_open(void)
     b[put_s(b, n, "/as")] = 0;
     return open(b, O_RD);
 }
-static void search(int objects)                /* 1: CVolumeActual's object, 0: the build's name */
+enum { A_BUILD, A_VOLUME, A_APP };             /* the build's name; CVolumeActual's object; the application manager */
+static void search(int what)
 {
     int fd = proc_open(), n = 0, i, k, found = 0;
     u32 kb = 0, at, o, w, end;
@@ -280,18 +281,30 @@ static void search(int objects)                /* 1: CVolumeActual's object, 0: 
     for (i = 0; i < n && kb < 98304 && !found; ++i) {
         const u32 *m = maps + i * 12;          /* address (64 bit), size (64 bit), flags */
         if (m[1] || m[3] || (m[4] & 0x11000)) continue;            /* MAP_PHYS, MAP_STACK */
-        if (objects ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
+        if (what == A_VOLUME ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
+        if (what == A_APP && !(m[4] & 0x200)) continue;            /* it is one of HmiMain's own variables */
         for (at = m[0], end = m[0] + m[2]; at < end; at += CHUNK) {
             u32 want = end - at < CHUNK ? end - at : CHUNK;
             if (lseek(fd, (long)at, 0) != (long)at || read(fd, chunk, want) != (int)want) continue;
             kb += want >> 10;
             for (o = 0; o + 4 <= want; o += 4) {
                 w = chunk[o >> 2];
-                if (!objects) {                /* "CIC_L6_1107_Release B1107-..." */
+                if (what == A_BUILD) {                /* "CIC_L6_1107_Release B1107-..." */
                     if (w != 0x5f434943u || ((u8 *)chunk)[o + 4] != 'L' || ((u8 *)chunk)[o + 5] > '9' || o + 100 > want) continue;
                     k = (int)put_s(b, 0, "HmiMain ");
                     for (w = 0; w < 90; ++w) { char c = ((char *)chunk)[o + w]; if (c < ' ' || c > '~') break; b[k++] = c; }
                     line(b, (u32)k);
+                    found = 1;
+                    break;
+                }
+                if (what == A_APP) {
+                    w = at + o;
+                    if (chunk[o >> 2] != S->app_vptr || (w >= (u32)chunk && w < (u32)chunk + CHUNK) || (w >= (u32)one && w < (u32)one + sizeof one)) continue;
+                    if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one) continue;
+                    if (one[0] != S->app_vptr || one[VB_APP / 4] > 63) continue;
+                    k = (int)put_s(b, 0, "application manager at "); k = (int)put_x(b, (u32)k, w, 8);
+                    k = (int)put_s(b, (u32)k, " in front "); line(b, put_u(b, (u32)k, one[VB_APP / 4]));
+                    S->app_at = w;
                     found = 1;
                     break;
                 }
@@ -321,7 +334,7 @@ static void ask_for_changes(void)
     char b[80];
     int fd, i;
     if (volume < 0) { say("no CVolumeActual to ask"); return; }
-    for (i = 0; i < 12 && !H[volume].object; ++i) { if (i) usleep(5000000); search(1); } /* made late: look again */
+    for (i = 0; i < 12 && !H[volume].object; ++i) { if (i) usleep(5000000); search(A_VOLUME); } /* made late: look again */
     if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
     if (access(ASK_MARK, 0) == 0) { say("asking ended badly at an earlier start: not asked"); return; }
     if ((fd = open(ASK_MARK, O_WR | O_CREATE | O_TRUNCATE, 0644)) < 0) { say("no mark, not asked"); return; }
@@ -363,8 +376,12 @@ __attribute__((visibility("default"))) void volhook_run(void)
     for (k = 0; k < nh; ++k) *H[k].slot = (u32)hook;                /* one aligned store each */
     k = (int)put_s(b, 0, "hooked "); line(b, put_i(b, (u32)k, nh));
     if (lg >= 0) fsync(lg);
-    search(0);
+    search(A_BUILD);
+    ref = (u32 *)dlsym(self, "_ZTV22CHmiApplicationManager");
+    if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); search(A_APP); }
     ask_for_changes();
+    if (ref && !S->app_at) search(A_APP);
+    if (!S->app_at) say("no application manager: the bar stays away from any video");
     say("start done");
 out:
     if (lg >= 0) { fsync(lg); close(lg); lg = -1; }

@@ -3,8 +3,7 @@
  * change) does it look after its layer.
  *
  * The picture is on a hardware layer of its own, one that nobody uses, moved to the front while it is up. HmiMain's menu,
- * CarPlay and the camera are on other layers and are never written to. With the camera or a video on screen and no CarPlay
- * the bar stays away.
+ * CarPlay, films and the camera are on other layers and are never written to. Under the camera and PDC the bar stays away.
  * usage: volbar */
 #include "shared.h"
 #include "learn.h"
@@ -206,13 +205,41 @@ static void hide(const char *why)
     if (rc) say2("  layer off: ", rc, 0, 0);
 }
 
-/* What is on screen: CarPlay, the menus, or a camera / video (-1: the bar stays away). */
+/* The application HmiMain has in front, -1 if not known. Only asked while the bar is up or about to be. */
+static struct vb_shared *S;
+static int application(void)
+{
+    static int fd = -1;
+    static u32 o[VB_APP / 4 + 1];
+    char b[40];
+    u32 at = S->app_at, n;
+    if (!at) return -1;
+    if (fd < 0) {
+        n = put_i(b, put_s(b, 0, "/proc/"), (int)S->pid);
+        b[put_s(b, n, "/as")] = 0;
+        if ((fd = open(b, O_RD)) < 0) return -1;
+    }
+    if (lseek(fd, (long)at, 0) != (long)at || read(fd, o, sizeof o) != (int)sizeof o || o[0] != S->app_vptr) return -1;
+    return (int)o[VB_APP / 4];
+}
+
+/* What is on screen: the menus or a film, CarPlay, or a camera (-1: the bar stays away). Camera, film and CarPlay share a
+ * layer; the application tells the camera: 11 parking, PDC, rear and top view, 12 side view, 13 night vision. */
+static int app = -1;
+static const char *scene;
 static int screen(void)
 {
     struct state s;
+    app = application();
+    if (app >= 11 && app <= 13) { scene = "camera or PDC"; return -1; }
+    scene = "menus";
     if (!peek[VIDEO] || look_at(VIDEO, &s) != 0 || !s.on) return LOOK_IDRIVE;
-    if (access(CARPLAY_ON, 0) != 0 || s.dst[0] != 0 || s.dst[1] != 0 || s.dst[2] < SX - 2 || s.dst[3] < SY - 2) return -1;
-    return access(VB_DIR "/carplay.dark", 0) == 0 ? LOOK_DARK : LOOK_LIGHT;
+    if (access(CARPLAY_ON, 0) == 0 && s.dst[0] == 0 && s.dst[1] == 0 && s.dst[2] >= SX - 2 && s.dst[3] >= SY - 2) {
+        scene = "CarPlay";
+        return access(VB_DIR "/carplay.dark", 0) == 0 ? LOOK_DARK : LOOK_LIGHT;
+    }
+    scene = app < 0 ? "camera or video, not known which" : "video";
+    return app < 0 ? -1 : LOOK_IDRIVE;
 }
 
 static int now_look = -2;
@@ -220,11 +247,16 @@ static void show(int v, int top)
 {
     struct state s;
     int k = screen(), rc;
-    if (k != now_look) {
-        say(k == LOOK_IDRIVE ? "screen: menus" : k < 0 ? "screen: camera or video" : k == LOOK_DARK ? "screen: CarPlay, dark" : "screen: CarPlay, light");
-        now_look = k;
+    static const char *was_scene;
+    static int was_app = -2;
+    if (scene != was_scene || app != was_app) {
+        char b[100];
+        u32 n = put_s(b, put_s(b, 0, "screen: "), scene);
+        line(b, put_i(b, put_s(b, n, ", application "), app));
+        was_scene = scene; was_app = app;
     }
-    if (k < 0) { hide("hidden: camera or video"); return; }
+    now_look = k;
+    if (k < 0) { hide("hidden: camera"); return; }
     if (mine >= 0 && look_at(mine, &s) == 0 && s.on && !is_ours(&s)) {
         say2("taken by somebody else: layer ", mine, 0, 0);
         shown = 0; let_go();
@@ -249,7 +281,6 @@ static void look_after(int v, int top)         /* while it is up */
 }
 
 /* ---------- messages ---------- */
-static struct vb_shared *S;
 static struct learn L[VB_NAMES];
 static int volume = -1, by = -1, top = TOP_DEFAULT;
 static int listed = -1, muted = -1;            /* mute in HmiMain's table: now, and once it has stayed; -1 unknown */

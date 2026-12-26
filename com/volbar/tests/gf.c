@@ -55,7 +55,7 @@ int gf_draw_rect(void *c, int a, int b, int x, int y) { struct ctx *q = c; if (a
 static void end(int s) { (void)s; char b[300]; int n = sprintf(b, "GF end bad %d surfaces %d updates %d queries %d hidden %d on", bad, surfaces, updates, queries, idle); for (int i = 0; i < 8; ++i) n += sprintf(b + n, " %d", D[i].on); n += sprintf(b + n, " order"); for (int i = 0; i < 8; ++i) n += sprintf(b + n, " %u", O[i]); b[n++] = '\n'; write(2, b, n); _exit(0); }
 __attribute__((constructor)) static void setup(void) { signal(SIGTERM, end); }
 /* plat.h's test names, for the bar's process */
-int t_open(const char *p, int f, int m) { return open(p, f, m); }
+int t_open(const char *p, int f, int m) { int n = strlen(p); if (n > 3 && !strcmp(p + n - 3, "/as")) { char b[60]; sprintf(b, "%.*smem", n - 2, p); return open(b, O_RDONLY); } return open(p, f, m); }
 long t_lseek(int f, long o, int w) { return lseek(f, o, w); }
 int t_read(int f, void *b, unsigned n) { return read(f, b, n); }
 int t_close(int f) { return close(f); }

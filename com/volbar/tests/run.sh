@@ -35,9 +35,10 @@ ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; bad=1; fi; }
 in_() { grep -q "$2" "$W/$1"; }
 car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=1" &
 car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
-car camera 1 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
+car camera 7 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
 car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
 car mute 4 "" & car sleep 5 "" &
+car film 6 "3000 video" & car reverse 8 "3000 video" & car cpcamera 7 "3000 video" "route=1" & car unknown 9 "3000 video" &
 
 scripts() {
 # ---------- the scripts ----------
@@ -98,7 +99,7 @@ scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
 sr=0; wait $SP || sr=1
 wait
 
-for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep; do
+for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep film reverse cpcamera unknown; do
     ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
@@ -113,10 +114,14 @@ ok "asked again after the car slept, and shown then" "in_ sleep/hmi.txt 'notifie
 ok "asked once, on HmiMain's thread, and shown then" "in_ ask/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ ask/logs/hook.log 'asking is over' && in_ ask/logs/bar.log 'shown' && [ ! -f $W/ask/state/ask.run ]"
 ok "not asked again after a bad end" "in_ noask/hmi.txt 'notified 0' && in_ noask/logs/hook.log 'ended badly'"
 ok "500 messages at once: the last volume is right" "grep 'volume ' $W/flood/logs/bar.log | tail -1 | grep -q \" \$(sed -n 's/.*last volume //p' $W/flood/hmi.txt) of\""
-ok "CarPlay, light" "in_ light/logs/bar.log 'CarPlay, light' && ls $W/light/shots | grep -q _18"
-ok "CarPlay, dark" "in_ dark/logs/bar.log 'CarPlay, dark'"
-ok "stays away from the camera" "in_ camera/logs/bar.log 'camera or video' && ! in_ camera/logs/bar.log shown"
-ok "stays away from a video window" "! in_ small/logs/bar.log shown"
+ok "CarPlay, light" "in_ light/logs/bar.log 'screen: CarPlay' && ls $W/light/shots | grep -q _18"
+ok "CarPlay, dark" "in_ dark/logs/bar.log 'screen: CarPlay' && ! cmp -s $W/dark/shots/003_18.ppm $W/light/shots/003_18.ppm"
+ok "a film: shown, at the bottom" "in_ film/logs/bar.log 'screen: video, application 4' && in_ film/logs/bar.log shown && ls $W/film/shots | grep -q _404"
+ok "a video window: shown" "in_ small/logs/bar.log 'screen: video' && in_ small/logs/bar.log shown"
+ok "camera: never shown" "in_ camera/logs/bar.log 'camera or PDC, application 11' && ! in_ camera/logs/bar.log shown"
+ok "camera from within CarPlay: never shown" "in_ cpcamera/logs/bar.log 'camera or PDC' && ! in_ cpcamera/logs/bar.log shown"
+ok "the camera comes during a film: gone at once, and stays away" "in_ reverse/logs/bar.log 'hidden: camera' && [ \$(grep -c shown $W/reverse/logs/bar.log) = 1 ]"
+ok "camera or film, not known which: never shown" "in_ unknown/logs/bar.log 'not known which, application -1' && ! in_ unknown/logs/bar.log shown"
 ok "gives way when its layer is taken" "in_ steal/logs/bar.log 'taken by somebody' && in_ steal/logs/bar.log 'ours is layer 5'"
 ok "demo" "in_ demo/logs/bar.log 'demo over'"
 ok "learned at an earlier start: no learning, start value not shown" "! in_ again/logs/bar.log 'learned: CVolumeActual' && in_ again/logs/bar.log 'volume at the start 22'"

@@ -22,6 +22,8 @@
 #define VB_MUTED (VB_PROP - 1)                 /* its prop[] there: 1 while HmiMain lists the mute connection */
 #define OP_STATUS 12                           /* MOST: the value */
 
+#define VB_APP 60                              /* in the manager: the application in front (CarPlay's camera guard reads it) */
+
 struct vb_event {
     u32 ms, self;
     u16 fn;
@@ -36,6 +38,7 @@ struct vb_shared {
     volatile u32 dropped;
     volatile u32 asks;                         /* how often CVolumeActual was asked to report changes */
     volatile int ask_why, ask_rc;              /* the last one: 0 or why not; HmiMain's answer */
+    volatile u32 pid, app_at, app_vptr;        /* HmiMain's application manager, for the bar to read; app_at 0: not found */
     char names[VB_NAMES][VB_NAME_LEN];
     struct vb_event ring[VB_RING];
 };
