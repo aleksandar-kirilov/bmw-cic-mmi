@@ -10,6 +10,9 @@
 #ifndef VB_SHM
 #define VB_SHM "/volbar"
 #endif
+#ifndef VB_READY
+#define VB_READY "/tmp/volbar.ready"          /* the bar has made it: start.sh lets the hook in */
+#endif
 #define VB_MAGIC 0x31424c56u
 #define VB_RING 128                            /* a power of two */
 #define VB_NAMES 48

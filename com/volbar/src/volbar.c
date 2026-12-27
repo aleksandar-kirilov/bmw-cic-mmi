@@ -36,6 +36,7 @@ int gf_draw_rect(void *, int, int, int, int);
 int gf_draw_flush(void *);
 
 #define LAYERS 8
+#define GF_TRIES 30                            /* one a second */
 #define VIDEO 6                                /* camera, video and CarPlay */
 #define BGRA 0x1420
 #define PASSIVE 1                              /* layermanager owns the layers */
@@ -412,13 +413,41 @@ static void old_logs(void)                     /* bar.log.1 .. .5: the last star
     }
 }
 
-int main(void)
+static int graphics(void)                      /* 0: ready; -1: not yet; 1: never */
 {
     static u32 info[128];
-    void *dev = 0, *libc;
+    static void *dev;
+    static int sized;
+    unsigned o[LAYERS];
+    char b[200];
+    u32 n;
+    int i, rc;
+    if (!dev && (rc = gf_dev_attach(&dev, 0, info)) != 0) { dev = 0; say2("no graphics yet: ", rc, 0, 0); return -1; }
+    for (i = 0; i < 128; ++i) info[i] = 0;
+    if (!disp && (rc = gf_display_attach(&disp, dev, 0, info)) != 0) { disp = 0; say2("no display yet: ", rc, 0, 0); return -1; }
+    if (!sized) {
+        sized = 1;
+        SX = (int)(info[2] & 0xffff); SY = (int)(info[2] >> 16);
+        say2("screen ", SX, " x ", SY);
+        if (SX < 640 || SX > 1280 || SY < 200 || SY > 1024) { say("unexpected size: only logging"); return 1; }
+    }
+    while (nl < LAYERS && gf_layer_attach(&peek[nl], disp, nl, PASSIVE) == 0) ++nl;
+    if (nl < LAYERS || order(o) != 0) { say2("layers not ready: ", nl, 0, 0); return -1; }
+    n = put_s(b, 0, "layers:");
+    for (i = 0; i < nl; ++i) { struct state s; b[n++] = ' '; n = put_i(b, n, i); n = put_s(b, n, look_at(i, &s) ? "?" : s.on ? " on" : " off"); }
+    line(b, n);
+    n = put_s(b, 0, "order:");
+    for (i = 0; i < nl; ++i) { b[n++] = ' '; n = put_i(b, n, (int)o[i]); }
+    line(b, n);
+    return 0;
+}
+
+int main(void)
+{
+    void *libc;
     int (*wait)(void *);
     char b[200];
-    u32 done = 0, until = 0, lost = 0, looked = 0, asks = 0, n;
+    u32 done = 0, until = 0, lost = 0, looked = 0, asks = 0;
     int i, rc, level = 0;                      /* what the bar shows */
     for (i = 3; i < 200; ++i) close(i);        /* HmiMain's, come down through the shell */
     old_logs();
@@ -428,31 +457,12 @@ int main(void)
     libc = dlopen(VB_LIBC, NOW);
     wait = libc ? (int (*)(void *))dlsym(libc, "sem_wait") : 0;
     if (!wait) { say("no semaphores"); return 1; }
+    if ((i = open(VB_READY, O_WR | O_CREATE | O_TRUNCATE, 0644)) >= 0) close(i);
     read_file(LEARNED, kept, sizeof kept);
     if (read_file(VB_DIR "/max.txt", b, 16)) { i = 0; rc = number(b, &i); if (rc >= 10 && rc <= VOLUME_TOP) top = rc; }
 
-    rc = gf_dev_attach(&dev, 0, info);
-    if (rc) say2("no graphics: ", rc, 0, 0);
-    for (i = 0; i < 128; ++i) info[i] = 0;
-    if (!rc && (rc = gf_display_attach(&disp, dev, 0, info)) != 0) say2("no display: ", rc, 0, 0);
-    if (!rc) {
-        SX = (int)(info[2] & 0xffff); SY = (int)(info[2] >> 16);
-        say2("screen ", SX, " x ", SY);
-        if (SX < 640 || SX > 1280 || SY < 200 || SY > 1024) { say("unexpected size: only logging"); rc = 1; }
-    }
-    if (!rc) {
-        while (nl < LAYERS && gf_layer_attach(&peek[nl], disp, nl, PASSIVE) == 0) ++nl;
-        n = put_s(b, 0, "layers:");
-        for (i = 0; i < nl; ++i) { struct state s; b[n++] = ' '; n = put_i(b, n, i); n = put_s(b, n, look_at(i, &s) ? "?" : s.on ? " on" : " off"); }
-        line(b, n);
-        n = put_s(b, 0, "order:");
-        {
-            unsigned o[LAYERS];
-            if (nl == LAYERS && order(o) == 0) for (i = 0; i < nl; ++i) { b[n++] = ' '; n = put_i(b, n, (int)o[i]); }
-            else { n = put_s(b, n, " unknown: only logging"); rc = 1; }
-        }
-        line(b, n);
-    }
+    for (i = 0; (rc = graphics()) < 0 && i < GF_TRIES; ++i) usleep(1000000); /* early in the CIC's start */
+    if (rc < 0) say("no graphics: only logging");
     if (!rc && access(VB_DIR "/demo.on", 0) == 0) { /* the picture alone, to see that it can be shown on this CIC */
         say("demo");
         for (i = 0; i <= 40; ++i) { show(top * i / 40, top); usleep(100000); }

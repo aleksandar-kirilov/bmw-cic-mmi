@@ -4,8 +4,8 @@ Shows the volume on the CIC HIGH's screen for 3 seconds after it changes: over t
 but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
-**State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera.
-Mute as in vb4, the dark look over CarPlay and starts after the car slept are only tested here.
+**State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
+vb4 showed mute. The dark look over CarPlay and vb5's earlier start are only tested here.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -33,6 +33,13 @@ Seen on that CIC:
   until the mute ends: 9 times in one drive, for 0.7 to 5.6 s, with the radio and with CarPlay, and never at a change of the
   source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.
 - The CIC writes files of its own to `/mnt/hbdebug/core` at a start, so the crash guard only looks at HmiMain's and the bar's.
+
+## At a start
+
+vb3 was ready 42 s after the CIC's clock began: 10 s until HmiMain loads the plugin, 20 s waiting, 6 s watching the new
+process, 5 s searching HmiMain's memory. vb5 waits 5 s, goes on as soon as the bar has made its shared memory, and looks for
+the build's name last. What may not be there so early (graphics, layers, `CVolumeActual`'s object, its connection) is tried
+again every 1 to 2 s. After a start that did not finish the next one waits 20 s again.
 
 ## Build and test
 

@@ -19,7 +19,7 @@ car() {
     mkdir -p "$d/logs" "$d/state" "$d/shots"
     for f; do echo "${f#*=}" >"$d/${f%%=*}"; done
     local F=(-m4 -ml -O2 -std=gnu99 -fno-strict-aliasing -ffreestanding -DVB_TEST -DVB_VERSION=\"test\" "-DVB_DIR=\"$d\""
-        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DCARPLAY_ON=\"$d/route\"" -DASK_WATCH_S=2)
+        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DVB_READY=\"$d/ready\"" "-DCARPLAY_ON=\"$d/route\"" -DASK_WATCH_S=2)
     sh4-linux-gnu-gcc "${F[@]}" -fPIC -shared -o "$d/hook.so" src/volhook.c
     sh4-linux-gnu-gcc "${F[@]}" -c src/volbar.c -o "$d/vb.o"
     sh4-linux-gnu-gcc -o "$d/volbar" "$d/vb.o" "$W/gf.o" -lrt
@@ -33,7 +33,7 @@ car() {
 bad=0
 ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; bad=1; fi; }
 in_() { grep -q "$2" "$W/$1"; }
-car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=1" &
+car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=2" & car once 2 "" "state/ask.run=1" & EARLY=1 car early 10 "" &
 car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
 car camera 7 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
 car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
@@ -48,7 +48,7 @@ printf '#!/bin/sh\ncase $1 in verify) cmp -s "$2" "$3";; sysreboot) echo x >>"$V
 printf '#!/bin/sh\necho "$@" >>"$VB_ROOT/mounts"\n' >"$B/mount"
 printf '#!/bin/sh\necho "/dev/fs0p3 40000 100 ${FREE_KB:-900}  97%% /mnt/EFS_RO"\n' >"$B/df"
 printf '#!/bin/sh\necho slog\n' >"$B/sloginfo"
-printf '#!/bin/sh\nexec sleep 30\n' >"$B/fakebar"
+printf '#!/bin/sh\n[ -f "$VB_ROOT/dead" ] && exit 1\n[ -f "$VB_ROOT/deaf" ] || : >"$VB_ROOT/tmp/volbar.ready"\nexec sleep 30\n' >"$B/fakebar"
 chmod 755 "$B"/*
 cic() { # cic NAME: a CIC with CarPlay and our stick
     C=$W/$1
@@ -61,7 +61,7 @@ cic() { # cic NAME: a CIC with CarPlay and our stick
     H=$C/mnt/hbdebug/volbar PL=$C/mnt/EFS_RO/Hmi/data/ro/Plugins/VBR
 }
 stick() { VB_ROOT=$C PATH=$B:$PATH mksh installer/copie_scr.plain.sh; }
-begin() { VB_ROOT=$C SETTLE=0 GOOD=${1:-1} mksh "$H/start.sh"; }
+begin() { VB_ROOT=$C SETTLE=0 SLOW=0 LATE=${LATE:-0} GOOD=${1:-1} mksh "$H/start.sh"; }
 boots() { [ -f "$C/rebooted" ] && wc -l <"$C/rebooted" || echo 0; }
 cic a
 ok "install" "stick && [ -f $PL/VolBar.so ] && [ -f $H/volbar ] && [ ! -f $H/off ] && [ \$(boots) = 1 ]"
@@ -83,6 +83,11 @@ ok "stays held off" "begin; [ ! -f $C/tmp/volbar.go ]"
 ok "the stick starts it again and brings the logs" "stick && [ ! -f $H/state/held ] && [ -f $C/fs/usb0/VBLOGS/2/start.log ]"
 begin; echo newer >"$C/mnt/hbdebug/core/HmiMain.core"
 ok "a new crash dump: held off at once" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
+stick
+: >"$C/deaf"; ok "a bar that is never ready: no hook, not held off" "begin; [ ! -f $C/tmp/volbar.go ] && [ ! -f $H/state/held ] && [ ! -f $H/state/starting ]"; rm "$C/deaf"
+(sleep 2; : >"$C/fs/usb0/VOLBAR.OFF") &
+ok "VOLBAR.OFF on a stick that comes up late: the bar ends" "LATE=4 begin; ! kill -0 \$(cat $C/tmp/volbar.pid) 2>/dev/null && [ ! -f $H/state/held ] && [ ! -f $H/state/starting ]"; rm "$C/fs/usb0/VOLBAR.OFF"
+: >"$C/dead"; ok "a bar that ends at once: held off" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"; rm "$C/dead"
 : >"$C/fs/usb0/VOLBAR/set/off"
 ok "off by the stick" "stick; begin; [ -f $H/off ] && [ ! -f $C/tmp/volbar.go ]"
 : >"$C/fs/usb0/UNINSTALL.txt"
@@ -99,7 +104,7 @@ scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
 sr=0; wait $SP || sr=1
 wait
 
-for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep film reverse cpcamera unknown; do
+for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep once early film reverse cpcamera unknown; do
     ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
@@ -112,7 +117,9 @@ ok "learned and shown" "in_ plain/logs/bar.log 'learned: CVolumeActual byte 1' &
 ok "mute: the crossed loudspeaker, then the volume again; shown at once, not for other sources" "[ \$(grep -c '^[0-9]* muted$' $W/mute/logs/bar.log) = 1 ] && [ \$(grep -c 'not muted' $W/mute/logs/bar.log) = 2 ] && awk '/message Connections/ {t = \$5} /muted\$/ {n++; if (\$1 - t > 100) late++} END {exit n != 3 || late}' $W/mute/logs/bar.log"
 ok "asked again after the car slept, and shown then" "in_ sleep/hmi.txt 'notified 2' && sed '1,/asked for changes, time 2/d' $W/sleep/logs/bar.log | grep -q shown"
 ok "asked once, on HmiMain's thread, and shown then" "in_ ask/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ ask/logs/hook.log 'asking is over' && in_ ask/logs/bar.log 'shown' && [ ! -f $W/ask/state/ask.run ]"
-ok "not asked again after a bad end" "in_ noask/hmi.txt 'notified 0' && in_ noask/logs/hook.log 'ended badly'"
+ok "asked once more after one bad end" "in_ once/hmi.txt 'notified 1' && [ ! -f $W/once/state/ask.run ]"
+ok "started before the graphics, the objects and the connection are there: works a little later" "in_ early/logs/bar.log 'no graphics yet' && in_ early/logs/bar.log 'layers not ready: 4' && [ \$(grep -c 'screen 1280 x 480' $W/early/logs/bar.log) = 1 ] && in_ early/logs/hook.log 'found 0' && in_ early/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ early/logs/bar.log shown"
+ok "not asked again after two bad ends" "in_ noask/hmi.txt 'notified 0' && in_ noask/logs/hook.log 'ended badly'"
 ok "500 messages at once: the last volume is right" "grep 'volume ' $W/flood/logs/bar.log | tail -1 | grep -q \" \$(sed -n 's/.*last volume //p' $W/flood/hmi.txt) of\""
 ok "CarPlay, light" "in_ light/logs/bar.log 'screen: CarPlay' && ls $W/light/shots | grep -q _18"
 ok "CarPlay, dark" "in_ dark/logs/bar.log 'screen: CarPlay' && ! cmp -s $W/dark/shots/003_18.ppm $W/light/shots/003_18.ppm"

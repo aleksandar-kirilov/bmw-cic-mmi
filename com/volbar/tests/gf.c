@@ -21,9 +21,9 @@ static void script(void) {
         if (!strcmp(a, "alloff")) for (int i = 0; i < 8; ++i) if (!D[i].foreign) D[i].on = 0;
         fprintf(stderr, "GF script %s at %ld\n", a, ms() - t0); }
 }
-int gf_dev_attach(void **d, const char *n, void *i) { (void)n; (void)i; t0 = ms(); for (int k = 0; k < 8; ++k) { D[k].src[2] = D[k].dst[2] = 1279; D[k].src[3] = D[k].dst[3] = 479; } D[2].on = D[2].foreign = D[6].foreign = 1; *d = D; return 0; }
+int gf_dev_attach(void **d, const char *n, void *i) { (void)n; (void)i; static int early; if (getenv("EARLY") && ++early < 3) return 5; t0 = ms(); for (int k = 0; k < 8; ++k) { D[k].src[2] = D[k].dst[2] = 1279; D[k].src[3] = D[k].dst[3] = 479; } D[2].on = D[2].foreign = D[6].foreign = 1; *d = D; return 0; }
 int gf_display_attach(void **d, void *v, int i, void *s) { (void)v; (void)i; unsigned short wh[2] = {1280, 480}; memcpy((char *)s + 8, wh, 4); *d = D; return 0; }
-int gf_layer_attach(void **l, void *d, int i, unsigned f) { (void)d; if (i > 7) return 7; if (!(f & 1)) BAD("active attach"); struct lay *x = calloc(1, sizeof *x); x->n = i; *l = x; return 0; }
+int gf_layer_attach(void **l, void *d, int i, unsigned f) { (void)d; static int early; if (getenv("EARLY") && i == 4 && !early++) return 6; if (i > 7) return 7; if (!(f & 1)) BAD("active attach"); struct lay *x = calloc(1, sizeof *x); x->n = i; *l = x; return 0; }
 void gf_layer_detach(void *l) { free(l); }
 int gf_layer_query_state(void *l, void *b) { struct lay *x = l; int *q = b; ++queries; if (!(D[1].on | D[3].on | D[4].on | D[5].on | D[7].on)) ++idle; script(); q[0] = D[x->n].on; memcpy(q + 4, D[x->n].src, 16); memcpy(q + 8, D[x->n].dst, 16); return 0; }
 void gf_layer_enable(void *l) { ((struct lay *)l)->on = 1; }

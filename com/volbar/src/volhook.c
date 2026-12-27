@@ -22,12 +22,14 @@
 #define AT_VALID 100
 #define PROXY_LINK 52
 #define PROXY_STATE 88                         /* 2 = connected */
-#define ASK_MARK VB_DIR "/state/ask.run"       /* there while asking: found at a start, asking ended badly */
+#define ASK_MARK VB_DIR "/state/ask.run"       /* there while asking: found at two starts, asking ends badly */
 #ifndef ASK_WATCH_S
 #define ASK_WATCH_S 15                         /* the mark stays that long after the first time */
 #endif
 #define SILENT_MS 5000                         /* no value for so long: the car may have slept, ask again */
 #define ASK_GAP_MS 3000
+#define EARLY_GAP_MS 1000                      /* until it was asked once: the proxy may not be connected yet */
+#define NO_ANSWER_MS 8000                      /* asked, and never a value: again (it comes within some ms) */
 #define MUTE_ID 0x08                           /* listed next to the source while muted; seen on a CIC, and 0x12 never was */
 #define TABLE_COUNT 116                        /* the connection table's object: how many, and where */
 #define TABLE_ENTRIES 132
@@ -106,7 +108,8 @@ static void ask_if_due(void)
     int c = connected();
     if (t - last_call > SILENT_MS || c != 1) want = 1;
     last_call = t;
-    if (!want || t - last_ask < ASK_GAP_MS || !take_lock()) return;
+    if (asked && !H[volume].seen && t - last_ask > NO_ANSWER_MS) want = 1;
+    if (!want || t - last_ask < (asked ? ASK_GAP_MS : EARLY_GAP_MS) || !take_lock()) return;
     last_ask = t;
     S->ask_why = 1 - c;
     if (c == 1) want = 0;
@@ -329,19 +332,27 @@ static void search(int what)
     i = (int)put_s(b, (u32)i, " found "); line(b, put_i(b, (u32)i, found));
 }
 
-static void ask_for_changes(void)
+static void let_ask(void)                      /* hook() may ask as soon as this is through */
 {
-    char b[80];
+    char was = 0;
     int fd, i;
     if (volume < 0) { say("no CVolumeActual to ask"); return; }
-    for (i = 0; i < 12 && !H[volume].object; ++i) { if (i) usleep(5000000); search(A_VOLUME); } /* made late: look again */
+    for (i = 0; i < 30 && !H[volume].object; ++i) { if (i) usleep(2000000); search(A_VOLUME); } /* made late: look again */
     if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
-    if (access(ASK_MARK, 0) == 0) { say("asking ended badly at an earlier start: not asked"); return; }
+    if ((fd = open(ASK_MARK, O_RD)) >= 0) { read(fd, &was, 1); close(fd); }
+    if (was == '2') { say("asking ended badly at two earlier starts: not asked"); return; }
     if ((fd = open(ASK_MARK, O_WR | O_CREATE | O_TRUNCATE, 0644)) < 0) { say("no mark, not asked"); return; }
-    write(fd, "1\n", 2); fsync(fd); close(fd);
+    write(fd, was ? "2\n" : "1\n", 2); fsync(fd); close(fd);
     last_ask = now_ms() - ASK_GAP_MS;
     want = 1;
     may_ask = 1;                               /* from now on hook() asks, now and whenever it is due */
+}
+
+static void see_it_asked(void)
+{
+    char b[80];
+    int i;
+    if (!may_ask) return;
     for (i = 0; i < 1200 && !asked; ++i) usleep(100000);
     if (!asked) line(b, put_i(b, put_s(b, 0, "asking: not yet, reason "), S->ask_why));
     else {
@@ -376,10 +387,12 @@ __attribute__((visibility("default"))) void volhook_run(void)
     for (k = 0; k < nh; ++k) *H[k].slot = (u32)hook;                /* one aligned store each */
     k = (int)put_s(b, 0, "hooked "); line(b, put_i(b, (u32)k, nh));
     if (lg >= 0) fsync(lg);
-    search(A_BUILD);
     ref = (u32 *)dlsym(self, "_ZTV22CHmiApplicationManager");
     if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); search(A_APP); }
-    ask_for_changes();
+    let_ask();
+    search(A_BUILD);                           /* only for the log, and slow: after what the bar waits for */
+    if (ref && !S->app_at) search(A_APP);
+    see_it_asked();
     if (ref && !S->app_at) search(A_APP);
     if (!S->app_at) say("no application manager: the bar stays away from any video");
     say("start done");

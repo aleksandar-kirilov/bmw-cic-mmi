@@ -83,9 +83,10 @@ int main(int argc, char **argv)
     pthread_t t; int s = atoi(argv[2]), bad = 0, sent = 0, v = 20, i;
     app_page = (char *)(((unsigned)appmem + 4095) & ~4095u);
     if (s != 9) { mgr = new (app_page + 256) CHmiApplicationManager; in_front = (volatile unsigned *)((char *)mgr + 60); *in_front = s == 6 || s == 8 ? 4 : s == 7 ? 11 : 15; }
-    wants_ask = s == 2; hmi = pthread_self();
+    wants_ask = s == 2 || s == 10; hmi = pthread_self();
     heap = (char *)aligned_alloc(4096, HEAP); memset(heap, 0, HEAP);
     CPxyAudioMaster *p = new (heap + 4096) CPxyAudioMaster; memset(p, 0, sizeof *p); p->head[22] = 2; p->head[13] = 1;
+    if (s == 10) { p->head[22] = 1; pthread_create(&t, 0, load, argv[1]); usleep(5000000); }     // loaded before the objects are made
     Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
     Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
     Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500);
@@ -93,11 +94,12 @@ int main(int argc, char **argv)
     static struct { int at, n; Entry e[2]; } told[] = {{30, 1, {{0x80, 0, 0}}}, {60, 0, {}}, {62, 1, {{1, 0, 0}}}, {68, 0, {}}, {70, 1, {{0x80, 0, 0}}},
         {73, 2, {{0x80, 0, 0}, {0x84, 0, 0}}}, {78, 1, {{0x80, 0, 0}}}, {100, 2, {{0x80, 0, 0}, {8, 0, 0}}}, {102, 2, {{0x80, 0, 1}, {8, 0, 0}}},
         {130, 1, {{0x80, 0, 1}}}, {133, 1, {{0x80, 0, 0}}}};
-    pthread_create(&t, 0, load, argv[1]);
+    if (s != 10) pthread_create(&t, 0, load, argv[1]);
     unsigned char d[4]; Msg m; memset(&m, 0, sizeof m); m.op = 12; m.block = 0x22; m.data = (unsigned)d;
     // 20 s of life: the car's speed all the time, the knob in between
     for (i = 0; i < 200; ++i) {
         usleep(100000);
+        if (s == 10 && i == 30) p->head[22] = 2;    // connected only now
         if (s == 8 && i == 52) *in_front = 11;      // the camera comes while the bar is up
         if (s == 5 && i == 100) { asked_since = 0; usleep(6000000); }       // the car slept: nobody is told any more
         if (s == 4) for (unsigned k = 0; k < sizeof told / sizeof told[0]; ++k) if (told[k].at == i) { // unasked
@@ -106,7 +108,7 @@ int main(int argc, char **argv)
         }
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
         if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
-            if ((s == 2 || s == 5) && !asked_since) break;
+            if ((s == 2 || s == 5 || s == 10) && !asked_since) break;
             v += (i / 50) & 1 ? -1 : 2; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent;
             d[0] = v; m.fn = 0x413; m.len = 1; if (gen->in(&m) != 8) ++bad; ++sent;
             usleep(80000);

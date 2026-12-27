@@ -11,8 +11,11 @@ D=$R/mnt/hbdebug/volbar
 ST=$D/state
 GO=$R/tmp/volbar.go
 PIDF=$R/tmp/volbar.pid
-SETTLE=${SETTLE:-20}
-GOOD=${GOOD:-90}
+READY=$R/tmp/volbar.ready
+SETTLE=${SETTLE:-5}
+SLOW=${SLOW:-20}
+LATE=${LATE:-15}
+GOOD=${GOOD:-30}
 exec </dev/null >>"$D/logs/start.log" 2>&1
 trap "" HUP
 rm -f "${GO:?}"
@@ -36,22 +39,33 @@ echo "== start"
 new_core && hold "a new crash dump since the last start"
 if [ -f "$ST/starting" ]; then
     [ -f "$ST/retry" ] && hold "two starts did not finish"
-    echo "the last start did not finish: once more"
+    echo "the last start did not finish: once more, slower"
     : >"$ST/retry"
+    SETTLE=$SLOW
 fi
 cores >"$ST/cores"
 : >"$ST/starting"
 sync
 sleep "$SETTLE"
-[ -f "$R/fs/usb0/VOLBAR.OFF" ] || [ -f "$R/fs/usb0/VOLBAR.OFF.txt" ] && { finished; echo "off by the stick (VOLBAR.OFF)"; exit 0; }
+stick_off() { [ -f "$R/fs/usb0/VOLBAR.OFF" ] || [ -f "$R/fs/usb0/VOLBAR.OFF.txt" ]; }
+stick_off && { finished; echo "off by the stick (VOLBAR.OFF)"; exit 0; }
 [ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null
+rm -f "${READY:?}"
 "$D/volbar" </dev/null >/dev/null 2>&1 &
 P=$!
 echo $P >"$PIDF"
-sleep 5
-kill -0 $P 2>/dev/null || hold "the bar ended at once"
+for N in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    kill -0 $P 2>/dev/null || hold "the bar ended at once"
+    [ -f "$READY" ] && break
+done
+[ -f "$READY" ] || { kill $P; finished; echo "the bar was not ready after 10 s: not at this start"; exit 0; }
 : >"$GO"
 echo "hook allowed"
+sleep "$LATE"
+# a stick may come up later than the bar
+stick_off && { kill $P; finished; echo "off by the stick (VOLBAR.OFF)"; exit 0; }
+kill -0 $P 2>/dev/null || hold "the bar ended"
 sleep "$GOOD"
 new_core && hold "a crash dump after the start"
 finished
