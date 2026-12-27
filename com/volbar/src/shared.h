@@ -21,6 +21,7 @@
 #define VB_PROP 32
 #define VB_PROP_AT 116                         /* the property's bytes kept: from here on in HmiMain's object */
 #define VB_TABLE "Connections"                 /* the audio connections; its prop[]: count, then id (2 bytes) and state each */
+#define VB_LCD "CLCDLuminance"                 /* may change all the time */
 #define VB_TABLE_MAX 10
 #define VB_MUTED (VB_PROP - 1)                 /* its prop[] there: 1 while HmiMain lists the mute connection */
 #define OP_STATUS 12                           /* MOST: the value */

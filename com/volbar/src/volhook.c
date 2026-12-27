@@ -33,7 +33,12 @@
 #define MUTE_ID 0x08                           /* listed next to the source while muted; seen on a CIC, and 0x12 never was */
 #define TABLE_COUNT 116                        /* the connection table's object: how many, and where */
 #define TABLE_ENTRIES 132
-#define DONORS 6
+#define DONORS 4
+#define LIGHTS 3
+#define LIGHT_MARK VB_DIR "/state/light.run"   /* as ASK_MARK, for the car's lights */
+#ifndef LIGHT_WAIT_S
+#define LIGHT_WAIT_S 10                        /* do their values come unasked? */
+#endif
 #define LOG_MAX 1000000                        /* hook.log starts anew */
 
 int devctl(int, int, void *, u32, int *);
@@ -50,6 +55,8 @@ static int lg = -1, volume = -1;
 static volatile int may_ask, asked;            /* set by our thread; set once it worked */
 static volatile u32 last_call, last_ask;
 static volatile int want;
+static int light[LIGHTS], nlight;              /* the car's lights, for the log: is one of them day and night? */
+static volatile int light_may, light_asked[LIGHTS], light_rc[LIGHTS];
 
 /* ---------- on HmiMain's thread: no files, no waiting ---------- */
 
@@ -95,17 +102,31 @@ static void note(int id, u32 self, struct vb_event *e)
     post(S->sem);
 }
 
-static int connected(void)                     /* CVolumeActual's proxy; -1: the object is not what it was */
+static int connected(int id)                   /* the object's proxy; -1: the object is not what it was */
 {
-    u32 o = H[volume].object, p;
-    if (!o || word(o) != H[volume].vptr || !readable(p = word(o + AT_PROXY)) || (p & 3)) return -1;
+    u32 o = H[id].object, p;
+    if (!o || word(o) != H[id].vptr || !readable(p = word(o + AT_PROXY)) || (p & 3)) return -1;
     return word(p + PROXY_STATE) == 2 && word(p + PROXY_LINK);
+}
+
+static int ask(int id) { return ((notify_fn)((u32 *)(H[id].vptr - 8))[E_NOTIFY])((void *)H[id].object); }
+
+static void ask_a_light(void)                  /* one at a time; those that came unasked are left alone */
+{
+    int i;
+    for (i = 0; i < nlight; ++i) {
+        if (light_asked[i] || connected(light[i]) != 1 || !take_lock()) continue;
+        light_asked[i] = 1;
+        busy = 0;
+        light_rc[i] = ask(light[i]);
+        return;
+    }
 }
 
 static void ask_if_due(void)
 {
     u32 t = now_ms();
-    int c = connected();
+    int c = connected(volume), i;
     if (t - last_call > SILENT_MS || c != 1) want = 1;
     last_call = t;
     if (asked && !H[volume].seen && t - last_ask > NO_ANSWER_MS) want = 1;
@@ -115,7 +136,8 @@ static void ask_if_due(void)
     if (c == 1) want = 0;
     busy = 0;                                  /* before the call: the value may come from within it */
     if (c != 1) return;
-    S->ask_rc = ((notify_fn)((u32 *)(H[volume].vptr - 8))[E_NOTIFY])((void *)H[volume].object);
+    S->ask_rc = ask(volume);
+    for (i = 0; i < nlight; ++i) if (light_asked[i] == 1) light_asked[i] = 0; /* they were silent as well */
     asked = 1;
     ++S->asks;
     post(S->sem);
@@ -138,6 +160,7 @@ static int hook(void *self, void *message)
     rc = H[id].orig(self, message);
     if (id < ndonor0 && m) { ++H[id].seen; note(id, (u32)self, &e); }
     if (may_ask) ask_if_due();
+    if (light_may) ask_a_light();
     return rc;
 }
 
@@ -209,6 +232,7 @@ static int add(u32 *vt, u32 bytes, const char *name, int donor)
     return 1;
 }
 
+#define FIRST_LIGHT 7
 static void find_classes(void)
 {
     static const struct { const char *symbol, *name; } wanted[] = {
@@ -219,10 +243,14 @@ static void find_classes(void)
         {"_ZTVN15CPxyAudioMaster19CAudioMasterControlE", "CAudioMasterControl"},
         {"_ZTVN15CPxyAudioMaster30CAudioMasterComfortMuteControlE", "CAudioMasterComfortMuteControl"},
         {"_ZTVN17CPxyCECenterStack20CAudioVolumeButtonCSE", "CAudioVolumeButtonCS"},
-        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"}};
+        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"},
+        /* only for the log: the car's lights (FIRST_LIGHT) */
+        {"_ZTVN11CPxyVehicle11CDippedBeamE", "CDippedBeam"},
+        {"_ZTVN11CPxyVehicle7CDimmerE", "CDimmer"},
+        {"_ZTVN11CPxyVehicle13CLCDLuminanceE", VB_LCD}};
     static const char *const donor[DONORS] = {
-        "_ZTVN11CPxyVehicle9CCarSpeedE", "_ZTVN11CPxyVehicle10CCarSpeed2E", "_ZTVN11CPxyVehicle7CDimmerE",
-        "_ZTVN11CPxyVehicle13CLCDLuminanceE", "_ZTVN11CPxyVehicle13CEngineStatusE", "_ZTVN11CPxyVehicle8CMileageE"};
+        "_ZTVN11CPxyVehicle9CCarSpeedE", "_ZTVN11CPxyVehicle10CCarSpeed2E",
+        "_ZTVN11CPxyVehicle13CEngineStatusE", "_ZTVN11CPxyVehicle8CMileageE"};
     u32 i, k;
     int v;
     for (k = 0; k < sizeof wanted / sizeof wanted[0]; ++k)
@@ -233,6 +261,7 @@ static void find_classes(void)
                 S->names[v][put_s(S->names[v], 0, wanted[k].name)] = 0;
                 if (k == 0) volume = v;
                 if (k == 2) table = v;
+                if (k >= FIRST_LIGHT) light[nlight++] = v;
             }
             break;
         }
@@ -269,8 +298,8 @@ static int proc_open(void)
     b[put_s(b, n, "/as")] = 0;
     return open(b, O_RD);
 }
-enum { A_BUILD, A_VOLUME, A_APP };             /* the build's name; CVolumeActual's object; the application manager */
-static void search(int what)
+enum { A_BUILD, A_OBJECT, A_APP };             /* the build's name; an object of class id; the application manager */
+static void search(int what, int id)
 {
     int fd = proc_open(), n = 0, i, k, found = 0;
     u32 kb = 0, at, o, w, end;
@@ -284,7 +313,7 @@ static void search(int what)
     for (i = 0; i < n && kb < 98304 && !found; ++i) {
         const u32 *m = maps + i * 12;          /* address (64 bit), size (64 bit), flags */
         if (m[1] || m[3] || (m[4] & 0x11000)) continue;            /* MAP_PHYS, MAP_STACK */
-        if (what == A_VOLUME ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
+        if (what == A_OBJECT ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
         if (what == A_APP && !(m[4] & 0x200)) continue;            /* it is one of HmiMain's own variables */
         for (at = m[0], end = m[0] + m[2]; at < end; at += CHUNK) {
             u32 want = end - at < CHUNK ? end - at : CHUNK;
@@ -311,16 +340,16 @@ static void search(int what)
                     found = 1;
                     break;
                 }
-                if (w != H[volume].vptr) continue;
+                if (w != H[id].vptr) continue;
                 w = at + o;
                 if ((w >= (u32)H && w < (u32)(H + VB_NAMES + DONORS)) || (w >= (u32)chunk && w < (u32)chunk + CHUNK)) continue;
                 /* the copy may be old by now: read again, and still not touched directly */
-                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != H[volume].vptr) continue;
+                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != H[id].vptr) continue;
                 /* copies of old objects are on stacks and in freed memory */
                 if (!readable(one[AT_PROXY / 4]) || (one[AT_PROXY / 4] & 3) || one[AT_VALID / 4] > 1 || (one[AT_FN / 4] & 0xf000)) continue;
                 found = 1;
-                describe(volume, w, one);
-                H[volume].object = w;
+                describe(id, w, one);
+                H[id].object = w;
                 break;
             }
             if (found) break;
@@ -332,17 +361,24 @@ static void search(int what)
     i = (int)put_s(b, (u32)i, " found "); line(b, put_i(b, (u32)i, found));
 }
 
-static void let_ask(void)                      /* hook() may ask as soon as this is through */
+static int mark(const char *path)              /* 0: do not ask */
 {
     char was = 0;
-    int fd, i;
-    if (volume < 0) { say("no CVolumeActual to ask"); return; }
-    for (i = 0; i < 30 && !H[volume].object; ++i) { if (i) usleep(2000000); search(A_VOLUME); } /* made late: look again */
-    if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
-    if ((fd = open(ASK_MARK, O_RD)) >= 0) { read(fd, &was, 1); close(fd); }
-    if (was == '2') { say("asking ended badly at two earlier starts: not asked"); return; }
-    if ((fd = open(ASK_MARK, O_WR | O_CREATE | O_TRUNCATE, 0644)) < 0) { say("no mark, not asked"); return; }
+    int fd;
+    if ((fd = open(path, O_RD)) >= 0) { read(fd, &was, 1); close(fd); }
+    if (was == '2') { say("asking ended badly at two earlier starts: not asked"); return 0; }
+    if ((fd = open(path, O_WR | O_CREATE | O_TRUNCATE, 0644)) < 0) { say("no mark, not asked"); return 0; }
     write(fd, was ? "2\n" : "1\n", 2); fsync(fd); close(fd);
+    return 1;
+}
+
+static void let_ask(void)                      /* hook() may ask as soon as this is through */
+{
+    int i;
+    if (volume < 0) { say("no CVolumeActual to ask"); return; }
+    for (i = 0; i < 30 && !H[volume].object; ++i) { if (i) usleep(2000000); search(A_OBJECT, volume); } /* made late: look again */
+    if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
+    if (!mark(ASK_MARK)) return;
     last_ask = now_ms() - ASK_GAP_MS;
     want = 1;
     may_ask = 1;                               /* from now on hook() asks, now and whenever it is due */
@@ -361,6 +397,40 @@ static void see_it_asked(void)
     }
     unlink(ASK_MARK);
     say("asking is over");
+}
+
+static void see_the_lights(void)               /* last of all, and only for the log */
+{
+    static const char *const about[] = {"Light", "Lamp", "Beam", "Dim", "Lumin", "Night", "Brightness"};
+    char b[200];
+    u32 i, k, n;
+    int j, due = 0;
+    for (i = 1; i < nsyms; ++i) {
+        const char *s = strings + syms[i].name;
+        if (!syms[i].section || !has(s, "_ZTVN") || !has(s, "CPxy")) continue;
+        for (k = 0; k < sizeof about / sizeof about[0] && !has(s, about[k]); ++k) ;
+        if (k == sizeof about / sizeof about[0]) continue;
+        for (n = put_s(b, 0, "about light: "); *s && n < 190; ++s) b[n++] = *s;
+        line(b, n);
+    }
+    if (!asked) return;                        /* asking works for the volume: only then for these */
+    usleep(LIGHT_WAIT_S * 1000000);
+    for (j = 0; j < nlight; ++j) {
+        light_asked[j] = 2;                    /* comes unasked, or has no object: never asked */
+        n = put_s(b, 0, S->names[light[j]]); n = put_s(b, n, " came unasked: "); line(b, put_u(b, n, H[light[j]].seen));
+        if (H[light[j]].seen) continue;
+        search(A_OBJECT, light[j]);
+        if (H[light[j]].object) { light_asked[j] = 0; ++due; }
+    }
+    if (!due || !mark(LIGHT_MARK)) return;
+    light_may = 1;
+    usleep(ASK_WATCH_S * 1000000);
+    for (j = 0; j < nlight; ++j) {
+        if (light_asked[j] == 2) continue;
+        n = put_s(b, 0, S->names[light[j]]); n = put_s(b, n, light_asked[j] ? " asked, answer " : " not asked yet, ");
+        n = put_i(b, n, light_rc[j]); n = put_s(b, n, " came since: "); line(b, put_u(b, n, H[light[j]].seen));
+    }
+    unlink(LIGHT_MARK);
 }
 
 __attribute__((visibility("default"))) void volhook_run(void)
@@ -388,13 +458,14 @@ __attribute__((visibility("default"))) void volhook_run(void)
     k = (int)put_s(b, 0, "hooked "); line(b, put_i(b, (u32)k, nh));
     if (lg >= 0) fsync(lg);
     ref = (u32 *)dlsym(self, "_ZTV22CHmiApplicationManager");
-    if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); search(A_APP); }
+    if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); search(A_APP, 0); }
     let_ask();
-    search(A_BUILD);                           /* only for the log, and slow: after what the bar waits for */
-    if (ref && !S->app_at) search(A_APP);
+    search(A_BUILD, 0);                           /* only for the log, and slow: after what the bar waits for */
+    if (ref && !S->app_at) search(A_APP, 0);
     see_it_asked();
-    if (ref && !S->app_at) search(A_APP);
+    if (ref && !S->app_at) search(A_APP, 0);
     if (!S->app_at) say("no application manager: the bar stays away from any video");
+    see_the_lights();
     say("start done");
 out:
     if (lg >= 0) { fsync(lg); close(lg); lg = -1; }

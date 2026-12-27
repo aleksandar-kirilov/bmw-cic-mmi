@@ -58,6 +58,9 @@ if [ -d "$D/logs" ]; then
         for F in "$D"/logs/* "$D/learned.txt"; do [ -f "$F" ] && cp "$F" "$L/"; done
         ls -l "$D" "$D/state" "$R/mnt/hbdebug/core" >"$L/files.txt" 2>&1
         sloginfo >"$L/slog.txt" 2>&1
+        # what the iPhone told CarPlay, if CarPlay's own log is on: only these lines, the rest names the phone
+        C=$R/mnt/hbdebug/cpl/logs/cicplay.log
+        [ -f "$C" ] && grep -E "phone command|command type=|event rx request|key not handled" "$C" >"$L/iphone.txt" 2>&1
         echo "LOGS VBLOGS/$N"
         break
     done
@@ -77,7 +80,7 @@ if [ -f "$USB/UNINSTALL" ] || [ -f "$USB/UNINSTALL.txt" ]; then
     if [ -d "$D" ]; then
         # by name, one folder at a time: nothing else is ever in reach
         for F in start.log hook.log bar.log bar.log.1 bar.log.2 bar.log.3 bar.log.4 bar.log.5; do rm -f "${D:?}/logs/$F"; done
-        for F in held starting retry cores ask.run; do rm -f "${D:?}/state/$F"; done
+        for F in held starting retry cores ask.run light.run; do rm -f "${D:?}/state/$F"; done
         for F in volbar libvolhook.so start.sh learned.txt demo.on carplay.dark max.txt off; do rm -f "${D:?}/$F"; done
         rmdir "$D/logs" "$D/state" "$D"
         CHANGED=1
@@ -108,7 +111,7 @@ for F in "$D" "$D/state" "$D/logs"; do [ -d "$F" ] || mkdir "$F" || end 88 "STOP
 for F in volbar libvolhook.so start.sh; do put "$PAY/$F" "$D/$F" 755 || end 89 "STOPPED: the bar stays off"; done
 [ -f "$D/state/held" ] && CHANGED=1
 if [ "$CHANGED" = 1 ] || [ -n "$WRITE" ]; then # not otherwise: a start may be under way (start.sh)
-    for F in held starting retry cores ask.run; do rm -f "${D:?}/state/$F"; done
+    for F in held starting retry cores ask.run light.run; do rm -f "${D:?}/state/$F"; done
 fi
 if [ -n "$WRITE" ]; then
     flash_rw || end 83 "STOPPED: the flash cannot be written, the bar stays off"

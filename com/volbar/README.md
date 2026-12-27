@@ -5,7 +5,8 @@ but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
-vb4 showed mute. The dark look over CarPlay and vb5's earlier start are only tested here.
+vb4 showed mute. The dark look over CarPlay, vb5's earlier start and
+its record of the car's lights are only tested here.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -33,6 +34,14 @@ Seen on that CIC:
   until the mute ends: 9 times in one drive, for 0.7 to 5.6 s, with the radio and with CarPlay, and never at a change of the
   source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.
 - The CIC writes files of its own to `/mnt/hbdebug/core` at a start, so the crash guard only looks at HmiMain's and the bar's.
+
+## Light or dark CarPlay
+
+CarPlay 2026.12.16 can tell the iPhone day or night (`setNightMode`), but never does, and knows no message from the iPhone
+about its look. So the bar is light there unless `carplay.dark` is set. To find a value of the car that means night, vb5 only
+records `CDippedBeam`, `CDimmer` and `CLCDLuminance` in `bar.log`. Those that do not come unasked within 10 s are asked for
+once, as the volume is, with a mark of their own (`state/light.run`): two bad ends, and they are not asked any more. The
+stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`).
 
 ## At a start
 

@@ -10,7 +10,7 @@
 #include <unistd.h>
 #define EXPORT __attribute__((visibility("default")))
 struct Msg { unsigned a; unsigned char block, x; unsigned short fn; unsigned char op, pad[7]; unsigned data; unsigned b; unsigned len; };
-static pthread_t hmi; static int asked_since, marked, notified, wrong_thread, handled; static bool wants_ask;
+static pthread_t hmi; static int beam_asked, asked_since, marked, notified, wrong_thread, handled; static bool wants_ask;
 struct EXPORT Base {                           // entry n of the vtable symbol is virtual n - 2
     unsigned char f[180];                      // from +4 on
     virtual void v2() {} virtual void v3() {} virtual void v4() {}
@@ -18,11 +18,12 @@ struct EXPORT Base {                           // entry n of the vtable symbol i
     virtual void v6() {} virtual void v7() {}
     virtual int in(Msg *) { return 1; }        // 8
     virtual void v9() {} virtual void v10() {} virtual void v11() {} virtual void v12() {} virtual void v13() {} virtual void v14() {}
-    virtual int notify() { ++notified; asked_since = 1; if (getenv("MARK") && access(getenv("MARK"), 0) == 0) ++marked; if (!pthread_equal(pthread_self(), hmi)) ++wrong_thread; return 1; }  // 15
+    virtual int notify() { if (at(28) == 0x301) { ++beam_asked; if (!pthread_equal(pthread_self(), hmi)) ++wrong_thread; return 1; } ++notified; asked_since = 1; if (getenv("MARK") && access(getenv("MARK"), 0) == 0) ++marked; if (!pthread_equal(pthread_self(), hmi)) ++wrong_thread; return 1; }  // 15
     unsigned &at(int o) { return *(unsigned *)((char *)this + o); }
     int take(Msg *m) { ++handled; if (m->op == 12) { at(100) = 1; memcpy((char *)this + 124, (void *)m->data, m->len); } return 7; }
 };
-struct EXPORT CPxyVehicle { struct EXPORT CDippedBeam : Base { int in(Msg *m); }; struct EXPORT CCarSpeed : Base { int in(Msg *m); }; };
+struct EXPORT CPxyVehicle { struct EXPORT CDippedBeam : Base { int in(Msg *m); }; struct EXPORT CCarSpeed : Base { int in(Msg *m); };
+    struct EXPORT CDimmer : Base { int in(Msg *m); }; struct EXPORT CLCDLuminance : Base { int in(Msg *m); }; };
 struct EXPORT CPxyAudioMaster {
     struct EXPORT CVolumeActual : Base { int in(Msg *m); };
     struct EXPORT CAMGenVolume : Base { int in(Msg *m); };
@@ -37,6 +38,8 @@ struct EXPORT CPxyConnectionMaster { struct EXPORT CHighSyncConnectionTableExt :
 int CPxyConnectionMaster::CHighSyncConnectionTableExt::in(Msg *m) { ++handled; at(100) = 1; *((unsigned char *)this + 116) = m->len / 8; at(132) = m->data; return 9; }
 int CPxyVehicle::CDippedBeam::in(Msg *m) { return take(m); }
 int CPxyVehicle::CCarSpeed::in(Msg *m) { return take(m); }
+int CPxyVehicle::CDimmer::in(Msg *m) { return take(m); }
+int CPxyVehicle::CLCDLuminance::in(Msg *m) { return take(m); }
 int CPxyAudioMaster::CVolumeActual::in(Msg *m) { return take(m); }
 int CPxyAudioMaster::CAMGenVolume::in(Msg *m) { return take(m) + 1; }
 EXPORT const char *build = "CIC_L6_9999_Release TEST Build 1";
@@ -90,6 +93,9 @@ int main(int argc, char **argv)
     Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
     Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
     Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500);
+    // the car's lights: the dimmer comes unasked, the beam only when asked, the third has no object
+    Base *beam = 0, *dimmer = 0;
+    if (s == 11) { beam = made<CPxyVehicle::CDippedBeam>(24576, p, 0x301); dimmer = made<CPxyVehicle::CDimmer>(28672, p, 0x302); }
     // as a CIC told it: CarPlay (80), radio (01), CarPlay with 84 on top, muted from 100 to 130
     static struct { int at, n; Entry e[2]; } told[] = {{30, 1, {{0x80, 0, 0}}}, {60, 0, {}}, {62, 1, {{1, 0, 0}}}, {68, 0, {}}, {70, 1, {{0x80, 0, 0}}},
         {73, 2, {{0x80, 0, 0}, {0x84, 0, 0}}}, {78, 1, {{0x80, 0, 0}}}, {100, 2, {{0x80, 0, 0}, {8, 0, 0}}}, {102, 2, {{0x80, 0, 1}, {8, 0, 0}}},
@@ -107,6 +113,8 @@ int main(int argc, char **argv)
             if (tab->in(&q) != 9) ++bad; ++sent;
         }
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
+        if (dimmer && i % 20 == 5) { d[0] = i < 100 ? 0xfe : 0x40; m.fn = 0x302; m.len = 1; if (dimmer->in(&m) != 7) ++bad; ++sent; }
+        if (beam_asked && i % 20 == 6) { d[0] = i / 20 & 1; m.fn = 0x301; m.len = 1; if (beam->in(&m) != 7) ++bad; ++sent; }
         if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
             if ((s == 2 || s == 5 || s == 10) && !asked_since) break;
             v += (i / 50) & 1 ? -1 : 2; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent;
@@ -116,6 +124,7 @@ int main(int argc, char **argv)
         if (s == 3 && i == 100) { for (int k = 0; k < 500; ++k) { d[0] = 1; d[1] = k & 63; m.fn = 0x412; m.len = 2; vol->in(&m); ++sent; } v = 51; }
     }
     pthread_join(t, 0);
+    printf("beam asked %d\n", beam_asked);
     printf("sent %d handled %d wrong results %d notified %d marked %d wrong thread %d last volume %d\n", sent, handled, bad, notified, marked, wrong_thread, v);
     return sent != handled || bad || wrong_thread;
 }

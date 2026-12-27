@@ -44,6 +44,9 @@ int gf_draw_flush(void *);
 #define TICK_MS 15                             /* while it is up: messages; the layer every LOOK_MS */
 #define LOOK_MS 50
 #define TOP_DEFAULT 60
+#ifndef LCD_MS
+#define LCD_MS 5000                            /* its messages in the log: not more often */
+#endif
 #define LEARNED VB_DIR "/learned.txt"
 #ifndef CARPLAY_ON
 #define CARPLAY_ON "/dev/shmem/cpl.route"      /* the CarPlay plugin: there while it holds the video route */
@@ -297,7 +300,7 @@ static void log_event(const struct vb_event *e)
     for (i = 0; same && i < VB_DATA; ++i) same = p->data[i] == e->data[i];
     /* the object's own bytes: the rest of them is other data, different in each of HmiMain's three objects of a class */
     if (equal(S->names[e->id], VB_TABLE)) for (i = 0; same && i < VB_PROP; ++i) same = p->prop[i] == e->prop[i];
-    if (same) { ++again[e->id]; return; }
+    if (same || (have[e->id] && equal(S->names[e->id], VB_LCD) && e->ms - p->ms < LCD_MS)) { ++again[e->id]; return; }
     n = put_s(b, 0, "message "); n = put_s(b, n, S->names[e->id]);
     n = put_s(b, n, " at "); n = put_u(b, n, e->ms);
     n = put_s(b, n, " block "); n = put_x(b, n, e->block, 2); n = put_s(b, n, " fn "); n = put_x(b, n, e->fn, 3);
@@ -305,7 +308,7 @@ static void log_event(const struct vb_event *e)
     for (i = 0; i < m; ++i) { b[n++] = ' '; n = put_x(b, n, e->data[i], 2); }
     n = put_s(b, n, " | valid "); n = put_u(b, n, e->valid); n = put_s(b, n, " +116:");
     for (i = 0; i < VB_PROP; ++i) { b[n++] = ' '; n = put_x(b, n, e->prop[i], 2); }
-    if (again[e->id]) { n = put_s(b, n, " (same before: "); n = put_u(b, n, again[e->id]); b[n++] = ')'; }
+    if (again[e->id]) { n = put_s(b, n, " (not listed before: "); n = put_u(b, n, again[e->id]); b[n++] = ')'; }
     line(b, n);
     again[e->id] = 0; have[e->id] = 1; *p = *e;
 }
