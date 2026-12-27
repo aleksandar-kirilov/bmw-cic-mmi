@@ -28,7 +28,7 @@
 #endif
 #define SILENT_MS 5000                         /* no value for so long: the car may have slept, ask again */
 #define ASK_GAP_MS 3000
-#define MUTE_ID 0x12                           /* the connection that mutes (as in the CarPlay plugin's hsct_resolve.h) */
+#define MUTE_ID 0x08                           /* listed next to the source while muted; seen on a CIC, and 0x12 never was */
 #define TABLE_COUNT 116                        /* the connection table's object: how many, and where */
 #define TABLE_ENTRIES 132
 #define DONORS 6

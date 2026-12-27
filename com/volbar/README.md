@@ -4,8 +4,8 @@ Shows the volume on the CIC HIGH's screen for 3 seconds after it changes: over t
 but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
-**State:** the first version (vb1) showed the bar over the iDrive menus on one CIC HIGH. Over CarPlay, mute and the changes
-since then are only tested here.
+**State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera.
+Mute as in vb4, the dark look over CarPlay and starts after the car slept are only tested here.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ front every 50 ms.
 
 Camera, film and CarPlay share a layer. The number of the application in front, in HmiMain's application manager, tells the
 camera: 11 to 13, as in CarPlay's camera guard. The hook finds the manager by its class; the bar only reads it. If it is not
-found, the bar stays away from any video. **Not confirmed on a car.**
+found, the bar stays away from any video.
 
 The hook replaces entry 8 (incoming message) in the vtables of a few of HmiMain's classes. It finds them by name, and only
 takes those with the same base as `CPxyVehicle::CDippedBeam`. CarPlay does not hook these. HmiMain's own function always runs
@@ -29,8 +29,9 @@ Seen on that CIC:
 
 - HmiMain does not ask the car for the volume. The hook asks `CVolumeActual` to report changes, and again after a silence
   (the car may have slept). Then each step comes at once: one byte, 0 to 60, to three objects of the class.
-- Pushing the volume knob sends nothing there. Mute is taken from HmiMain's connection table instead: connection 0x12, as in
-  CarPlay's `hsct_resolve.h`. **Not confirmed on a car.** The table and two button classes are in the log to find out.
+- Pushing the volume knob sends nothing there, but HmiMain's connection table then lists connection 0x08 next to the source,
+  until the mute ends: 9 times in one drive, for 0.7 to 5.6 s, with the radio and with CarPlay, and never at a change of the
+  source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.
 - The CIC writes files of its own to `/mnt/hbdebug/core` at a start, so the crash guard only looks at HmiMain's and the bar's.
 
 ## Build and test

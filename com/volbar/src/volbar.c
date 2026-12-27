@@ -42,7 +42,6 @@ int gf_draw_flush(void *);
 #define SHOW_MS 3000
 #define TICK_MS 15                             /* while it is up: messages; the layer every LOOK_MS */
 #define LOOK_MS 50
-#define MUTE_MS 600                            /* the table lists mute for a moment at each change of the source */
 #define TOP_DEFAULT 60
 #define LEARNED VB_DIR "/learned.txt"
 #ifndef CARPLAY_ON
@@ -283,8 +282,7 @@ static void look_after(int v, int top)         /* while it is up */
 /* ---------- messages ---------- */
 static struct learn L[VB_NAMES];
 static int volume = -1, by = -1, top = TOP_DEFAULT;
-static int listed = -1, muted = -1;            /* mute in HmiMain's table: now, and once it has stayed; -1 unknown */
-static u32 listed_ms;
+static int listed = -1, muted = -1;            /* mute in HmiMain's table: the last message, and as shown; -1 unknown */
 
 static void log_event(const struct vb_event *e)
 {
@@ -354,7 +352,7 @@ static int take(const struct vb_event *e)      /* 1: the volume changed */
     if (e->id >= VB_NAMES) return 0;
     log_event(e);
     if (equal(S->names[e->id], VB_TABLE)) {
-        if (e->valid && e->prop[VB_MUTED] != listed) { listed = e->prop[VB_MUTED]; listed_ms = now_ms(); }
+        if (e->valid) listed = e->prop[VB_MUTED];
         return 0;
     }
     rank = equal(S->names[e->id], "CVolumeActual") ? 2 : equal(S->names[e->id], "CAMGenVolume") ? 1 : 0;
@@ -377,10 +375,10 @@ static int take(const struct vb_event *e)      /* 1: the volume changed */
     return 1;
 }
 
-static int mute_changed(void)                  /* 1: it has just been muted or unmuted, and stays so */
+static int mute_changed(void)                  /* 1: it has just been muted or unmuted */
 {
     int before = muted;
-    if (listed == muted || now_ms() - listed_ms < MUTE_MS) return 0;
+    if (listed == muted) return 0;
     muted = listed;
     say(muted ? "muted" : "not muted");
     return before >= 0;                        /* the first is what it was */
@@ -464,7 +462,7 @@ int main(void)
     for (;;) {
         if (!shown) {
             if (lg >= 0) fsync(lg);
-            while (S->head == done && S->asks == asks && listed == muted) wait(S->sem); /* asleep here nearly all of the time */
+            while (S->head == done && S->asks == asks) wait(S->sem); /* asleep here nearly all of the time */
         }
         if (S->head - done > VB_RING) { say2("messages lost: ", (int)(S->head - done - VB_RING), 0, 0); done = S->head - VB_RING; }
         for (i = 0; S->head != done; ++done) i |= take(&S->ring[done & (VB_RING - 1)]);
@@ -474,7 +472,7 @@ int main(void)
         if (mute_changed() && volume >= 0) { level = muted ? 0 : volume; i = 1; }
         if (i && !rc) { show(level, top); looked = now_ms(); until = looked + SHOW_MS; }
         if (shown && (int)(now_ms() - until) >= 0) hide("hidden");
-        if (shown || listed != muted) usleep(TICK_MS * 1000);
+        if (shown) usleep(TICK_MS * 1000);
         if (shown && S->head == done && now_ms() - looked >= LOOK_MS) { looked = now_ms(); look_after(level, top); }
     }
 }

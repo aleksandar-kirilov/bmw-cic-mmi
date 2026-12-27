@@ -88,8 +88,11 @@ int main(int argc, char **argv)
     CPxyAudioMaster *p = new (heap + 4096) CPxyAudioMaster; memset(p, 0, sizeof *p); p->head[22] = 2; p->head[13] = 1;
     Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
     Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
-    Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500); Entry *e = (Entry *)(heap + 24576);
-    e[0].id = 0x80; e[0].state = 1; e[1].id = 0x12; e[1].state = 1;
+    Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500);
+    // as a CIC told it: CarPlay (80), radio (01), CarPlay with 84 on top, muted from 100 to 130
+    static struct { int at, n; Entry e[2]; } told[] = {{30, 1, {{0x80, 0, 0}}}, {60, 0, {}}, {62, 1, {{1, 0, 0}}}, {68, 0, {}}, {70, 1, {{0x80, 0, 0}}},
+        {73, 2, {{0x80, 0, 0}, {0x84, 0, 0}}}, {78, 1, {{0x80, 0, 0}}}, {100, 2, {{0x80, 0, 0}, {8, 0, 0}}}, {102, 2, {{0x80, 0, 1}, {8, 0, 0}}},
+        {130, 1, {{0x80, 0, 1}}}, {133, 1, {{0x80, 0, 0}}}};
     pthread_create(&t, 0, load, argv[1]);
     unsigned char d[4]; Msg m; memset(&m, 0, sizeof m); m.op = 12; m.block = 0x22; m.data = (unsigned)d;
     // 20 s of life: the car's speed all the time, the knob in between
@@ -97,9 +100,9 @@ int main(int argc, char **argv)
         usleep(100000);
         if (s == 8 && i == 52) *in_front = 11;      // the camera comes while the bar is up
         if (s == 5 && i == 100) { asked_since = 0; usleep(6000000); }       // the car slept: nobody is told any more
-        if (s == 4) {   // a source change at 70, muted 100..130; the table is told by HmiMain unasked
-            int n = i == 30 || i == 73 || i == 130 ? 1 : i == 70 || i == 100 ? 2 : 0; Msg q; memset(&q, 0, sizeof q); q.op = 12; q.data = (unsigned)e; q.len = 8 * n;
-            if (n) { printf("table %d at %d\n", n, i); if (tab->in(&q) != 9) ++bad; ++sent; }
+        if (s == 4) for (unsigned k = 0; k < sizeof told / sizeof told[0]; ++k) if (told[k].at == i) { // unasked
+            Msg q; memset(&q, 0, sizeof q); q.op = 12; q.data = (unsigned)told[k].e; q.len = 8 * told[k].n;
+            if (tab->in(&q) != 9) ++bad; ++sent;
         }
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
         if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
