@@ -48,7 +48,7 @@ printf '#!/bin/sh\ncase $1 in verify) cmp -s "$2" "$3";; sysreboot) echo x >>"$V
 printf '#!/bin/sh\necho "$@" >>"$VB_ROOT/mounts"\n' >"$B/mount"
 printf '#!/bin/sh\necho "/dev/fs0p3 40000 100 ${FREE_KB:-900}  97%% /mnt/EFS_RO"\n' >"$B/df"
 printf '#!/bin/sh\necho slog\n' >"$B/sloginfo"
-printf '#!/bin/sh\n[ -f "$VB_ROOT/dead" ] && exit 1\n[ -f "$VB_ROOT/deaf" ] || : >"$VB_ROOT/tmp/volbar.ready"\nexec sleep 30\n' >"$B/fakebar"
+printf '#!/bin/sh\n[ "$1" = -p ] && { [ -f "$VB_ROOT/stuck" ] && exec sleep 60; echo x >"$3"; exit 0; }\n[ -f "$VB_ROOT/dead" ] && exit 1\n[ -f "$VB_ROOT/deaf" ] || : >"$VB_ROOT/tmp/volbar.ready"\nexec sleep 30\n' >"$B/fakebar"
 chmod 755 "$B"/*
 cic() { # cic NAME: a CIC with CarPlay and our stick
     C=$W/$1
@@ -81,8 +81,10 @@ ok "a start cut short is tried once more" "[ -f $H/state/starting ] && begin && 
 ok "two in a row: held off" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
 ok "stays held off" "begin; [ ! -f $C/tmp/volbar.go ]"
 ok "the stick starts it again and brings the logs" "stick && [ ! -f $H/state/held ] && [ -f $C/fs/usb0/VBLOGS/2/start.log ]"
-mkdir -p "$C/mnt/hbdebug/cpl/logs"; printf 'phone command "x" y\nname of the phone\n' >"$C/mnt/hbdebug/cpl/logs/cicplay.log"; stick
-ok "of CarPlay's log only what the iPhone told" "[ \$(cat $C/fs/usb0/VBLOGS/*/iphone.txt | wc -l) = 1 ] && [ -f $C/mnt/hbdebug/cpl/logs/cicplay.log ]"
+mkdir -p "$C/mnt/hbdebug/cpl/logs"; echo x >"$C/mnt/hbdebug/cpl/logs/cicplay.log"
+ok "CarPlay's log is read" "stick && ls $C/fs/usb0/VBLOGS/*/iphone.txt >/dev/null && tail -1 $C/fs/usb0/VOLBAR.TXT | grep -q DONE"
+: >"$C/stuck"; echo other >"$C/fs/usb0/VOLBAR/libvolhook.so"
+ok "CarPlay's log cannot be read to the end: installed and restarted all the same" "PHONE_WAIT='1 2' stick; grep -q 'NOT FINISHED' $C/fs/usb0/VOLBAR.TXT && tail -1 $C/fs/usb0/VOLBAR.TXT | grep -q RESTARTING && grep -q other $H/libvolhook.so"; rm "$C/stuck"
 begin; echo newer >"$C/mnt/hbdebug/core/HmiMain.core"
 ok "a new crash dump: held off at once" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
 stick
@@ -111,6 +113,17 @@ for n in plain ask flood noask light dark camera small steal demo again nokey mu
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
 done
+python3 - "$W/cicplay.log" <<'P'
+import sys
+x = "   70.1 D airplay  event tx POST /command type=iAPSendMessage cseq=1 sent\n" + "   70.2 D cicplay  frame of some phone 1234567890 and more text of the usual length\n" * 99
+with open(sys.argv[1], "w") as f:
+    f.write("   1.0 I airplay  command type=tooOld params={}\n")
+    for i in range(6000): f.write(x)
+    f.write("   80.0 W airplay  command type=newOne params={a=%s}: no built-in\n" % ("z" * 3000))
+    f.write('   80.1 I cicplay  phone command "newOne" x\n   80.2 D half a li')
+P
+ok "of a 50 MB CarPlay log: only what the iPhone sent, from its end" "timeout 60 qemu-sh4 $W/plain/volbar -p $W/cicplay.log $W/iphone.txt && [ \$(wc -l <$W/iphone.txt) = 3 ] && in_ iphone.txt 'type=newOne' && in_ iphone.txt 'phone command' && in_ iphone.txt 'kept 2' && [ \$(wc -c <$W/iphone.txt) -lt 1300 ]"
+rm -f "$W/cicplay.log"
 sh4-linux-gnu-gcc -m4 -ml -O1 -ffreestanding -fno-pic -no-pie -nostdlib -static -Wl,-e,_start -o "$W/entry" src/start.S tests/entry.c -lgcc
 ok "the program's entry" "qemu-sh4 $W/entry a b; [ \$? = 42 ]"
 ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CAudioMasterControl .*NOT hooked'"

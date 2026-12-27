@@ -5,7 +5,7 @@ but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
-vb4 showed mute. The dark look over CarPlay, vb5's earlier start and
+vb4 showed mute. The dark look over CarPlay, vb6's earlier start and
 its record of the car's lights are only tested here.
 
 | Part | Where it runs | What it does |
@@ -38,15 +38,17 @@ Seen on that CIC:
 ## Light or dark CarPlay
 
 CarPlay 2026.12.16 can tell the iPhone day or night (`setNightMode`), but never does, and knows no message from the iPhone
-about its look. So the bar is light there unless `carplay.dark` is set. To find a value of the car that means night, vb5 only
+about its look. So the bar is light there unless `carplay.dark` is set. To find a value of the car that means night, vb6 only
 records `CDippedBeam`, `CDimmer` and `CLCDLuminance` in `bar.log`. Those that do not come unasked within 10 s are asked for
 once, as the volume is, with a mark of their own (`state/light.run`): two bad ends, and they are not asked any more. The
-stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`).
+stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`): `volbar -p` picks
+them out, after everything is installed. vb5 did that with `grep`, before installing, and on a CIC it was not through when
+the stick was pulled, so vb5 was never installed.
 
 ## At a start
 
 vb3 was ready 42 s after the CIC's clock began: 10 s until HmiMain loads the plugin, 20 s waiting, 6 s watching the new
-process, 5 s searching HmiMain's memory. vb5 waits 5 s, goes on as soon as the bar has made its shared memory, and looks for
+process, 5 s searching HmiMain's memory. vb6 waits 5 s, goes on as soon as the bar has made its shared memory, and looks for
 the build's name last. What may not be there so early (graphics, layers, `CVolumeActual`'s object, its connection) is tried
 again every 1 to 2 s. After a start that did not finish the next one waits 20 s again.
 

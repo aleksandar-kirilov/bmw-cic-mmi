@@ -21,6 +21,7 @@ MARGIN_KB=128
 echo "Volume bar @VERSION@" >"$USB/VOLBAR.TXT" || exit 80
 exec >>"$USB/VOLBAR.TXT" 2>&1
 CHANGED=0
+PHONE=
 end() { # end CODE TEXT
     echo "$2"
     sync
@@ -58,10 +59,8 @@ if [ -d "$D/logs" ]; then
         for F in "$D"/logs/* "$D/learned.txt"; do [ -f "$F" ] && cp "$F" "$L/"; done
         ls -l "$D" "$D/state" "$R/mnt/hbdebug/core" >"$L/files.txt" 2>&1
         sloginfo >"$L/slog.txt" 2>&1
-        # what the iPhone told CarPlay, if CarPlay's own log is on: only these lines, the rest names the phone
-        C=$R/mnt/hbdebug/cpl/logs/cicplay.log
-        [ -f "$C" ] && grep -E "phone command|command type=|event rx request|key not handled" "$C" >"$L/iphone.txt" 2>&1
         echo "LOGS VBLOGS/$N"
+        PHONE=$L/iphone.txt
         break
     done
 fi
@@ -132,4 +131,17 @@ for F in demo.on carplay.dark max.txt; do
 done
 if [ -f "$PAY/set/off" ]; then echo "THE BAR IS OFF (VOLBAR/set/off)"; else rm -f "${D:?}/off"; fi
 ls -l "$P" "$D"
+sync
+# last, when all is installed: what the iPhone told CarPlay, if CarPlay's own log is there. Never waited for long
+C=$R/mnt/hbdebug/cpl/logs/cicplay.log
+if [ -n "$PHONE" ] && [ -f "$C" ]; then
+    echo "READING CARPLAY'S LOG"
+    "$D/volbar" -p "$C" "$PHONE" </dev/null >/dev/null 2>&1 &
+    P=$!
+    for N in ${PHONE_WAIT:-1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25}; do
+        kill -0 $P 2>/dev/null || break
+        sleep 1
+    done
+    kill $P 2>/dev/null && echo "NOT FINISHED"
+fi
 end 0 "DONE"

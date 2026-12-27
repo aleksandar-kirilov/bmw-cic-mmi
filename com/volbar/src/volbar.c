@@ -7,6 +7,7 @@
  * usage: volbar */
 #include "shared.h"
 #include "learn.h"
+#include "iphone.h"
 #include "look.h"
 
 int gf_dev_attach(void **, const char *, void *);
@@ -445,13 +446,14 @@ static int graphics(void)                      /* 0: ready; -1: not yet; 1: neve
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     void *libc;
     int (*wait)(void *);
     char b[200];
     u32 done = 0, until = 0, lost = 0, looked = 0, asks = 0;
     int i, rc, level = 0;                      /* what the bar shows */
+    if (argc == 4 && equal(argv[1], "-p")) return iphone_lines(argv[2], argv[3]);
     for (i = 3; i < 200; ++i) close(i);        /* HmiMain's, come down through the shell */
     old_logs();
     lg = open(LOG_FILE, O_WR | O_CREATE | O_TRUNCATE, 0644);
