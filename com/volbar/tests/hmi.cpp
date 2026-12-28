@@ -23,11 +23,10 @@ struct EXPORT Base {                           // entry n of the vtable symbol i
     int take(Msg *m) { ++handled; if (m->op == 12) { at(100) = 1; memcpy((char *)this + 124, (void *)m->data, m->len); } return 7; }
 };
 struct EXPORT CPxyVehicle { struct EXPORT CDippedBeam : Base { int in(Msg *m); }; struct EXPORT CCarSpeed : Base { int in(Msg *m); };
-    struct EXPORT CDimmer : Base { int in(Msg *m); }; struct EXPORT CLCDLuminance : Base { int in(Msg *m); }; };
+    struct EXPORT CDimmer : Base { int in(Msg *m); }; struct EXPORT CLCDLuminance : Base { int in(Msg *m); };
+    struct EXPORT CMileage { virtual void a() {} virtual void b() {} int x; }; };             // another base: must not be hooked
 struct EXPORT CPxyAudioMaster {
     struct EXPORT CVolumeActual : Base { int in(Msg *m); };
-    struct EXPORT CAMGenVolume : Base { int in(Msg *m); };
-    struct EXPORT CAudioMasterControl { virtual void a() {} virtual void b() {} int x; };     // another base: must not be hooked
     unsigned head[30];
     void setVolume(int);
 };
@@ -41,7 +40,6 @@ int CPxyVehicle::CCarSpeed::in(Msg *m) { return take(m); }
 int CPxyVehicle::CDimmer::in(Msg *m) { return take(m); }
 int CPxyVehicle::CLCDLuminance::in(Msg *m) { return take(m); }
 int CPxyAudioMaster::CVolumeActual::in(Msg *m) { return take(m); }
-int CPxyAudioMaster::CAMGenVolume::in(Msg *m) { return take(m) + 1; }
 EXPORT const char *build = "CIC_L6_9999_Release TEST Build 1";
 
 struct EXPORT CHmiApplicationManager { virtual void a() {} unsigned w[20]; };       // the application in front: +60
@@ -90,8 +88,8 @@ int main(int argc, char **argv)
     heap = (char *)aligned_alloc(4096, HEAP); memset(heap, 0, HEAP);
     CPxyAudioMaster *p = new (heap + 4096) CPxyAudioMaster; memset(p, 0, sizeof *p); p->head[22] = 2; p->head[13] = 1;
     if (s == 10) { p->head[22] = 1; pthread_create(&t, 0, load, argv[1]); usleep(5000000); }     // loaded before the objects are made
-    Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
-    Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
+    Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412);
+    Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyVehicle::CMileage;
     Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500);
     // the car's lights are CarPlay's: their entry 8 stays HmiMain's, and nobody here asks for them
     Base *beam = 0, *dimmer = 0;
@@ -118,14 +116,13 @@ int main(int argc, char **argv)
         if (beam && i % 20 == 6) { d[0] = i / 20 & 1; m.fn = 0x301; m.len = 1; if (beam->in(&m) != 7) ++bad; ++sent; }
         // to 0; turned on there when the bar is gone again; up to 5; the same value once more there: not the knob
         if (s == 12) { static const signed char knob[] = {2, 1, 0, 0, 0, 5, 5}; static const unsigned char when[] = {60, 61, 62, 110, 111, 150, 195};
-            for (unsigned k = 0; k < sizeof when; ++k) if (when[k] == i) { v = knob[k]; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent; } }
+            for (unsigned k = 0; k < sizeof when; ++k) if (when[k] == i) { v = knob[k]; d[0] = v; m.fn = 0x412; m.len = 1; if (vol->in(&m) != 7) ++bad; ++sent; } }
         else if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
             if ((s == 2 || s == 5 || s == 10) && !asked_since) break;
-            v += (i / 50) & 1 ? -1 : 2; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent;
-            d[0] = v; m.fn = 0x413; m.len = 1; if (gen->in(&m) != 8) ++bad; ++sent;
+            v += (i / 50) & 1 ? -1 : 2; d[0] = v; m.fn = 0x412; m.len = 1; if (vol->in(&m) != 7) ++bad; ++sent;
             usleep(80000);
         }
-        if (s == 3 && i == 100) { for (int k = 0; k < 500; ++k) { d[0] = 1; d[1] = k & 63; m.fn = 0x412; m.len = 2; vol->in(&m); ++sent; } v = 51; }
+        if (s == 3 && i == 100) { for (int k = 0; k < 500; ++k) { d[0] = k % 61; m.fn = 0x412; m.len = 1; vol->in(&m); ++sent; } v = 499 % 61; }
     }
     pthread_join(t, 0);
     printf("beam asked %d entry %s\n", beam_asked, beam_vt[8] == beam_in ? "untouched" : "CHANGED");

@@ -47,6 +47,8 @@ static void fill(int x, int y, int w, int h, int r, u32 c) /* a rounded box in e
 
 /* The loudspeaker on a grid of 20 units, 9 eighths of a pixel each: about 22 pixels high. */
 #define UNIT 9
+#define ICON_W 30
+#define ICON_H 23
 static int in_icon(int x, int y, int waves, int muted)
 {
     int dy = iabs(y - 10 * UNIT), dx, d, i, r;
@@ -68,7 +70,7 @@ static int in_icon(int x, int y, int waves, int muted)
 static void icon(int x, int y, int waves, int muted, u32 c)
 {
     int px, py, i, j;
-    for (py = 0; py < 23; ++py) for (px = 0; px < 30; ++px) {
+    for (py = 0; py < ICON_H; ++py) for (px = 0; px < ICON_W; ++px) {
         int n = 0;
         for (j = 1; j < 8; j += 2) for (i = 1; i < 8; i += 2) n += in_icon(px * 8 + i, py * 8 + j, waves, muted);
         if (n) pic[y + py][x + px] = mix(pic[y + py][x + px], c, n, 16);
@@ -79,20 +81,32 @@ static void icon(int x, int y, int waves, int muted, u32 c)
 static const u32 gold[13] = {0xdfdbce, 0xcabeaa, 0xc2b296, 0xb6a68a, 0xae9a79, 0xa6926d, 0x9e8a61, 0x968259, 0x96794d, 0x967d51,
     0x967d51, 0x967d51, 0x6d5d39};
 
-static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed loudspeaker */
+static void look_frame(enum look k, u32 back)  /* all but what moves */
 {
-    int x, y, w, h = look_h(k), r = k == LOOK_IDRIVE ? 6 * 8 : 23 * 8, waves = !v ? 0 : 1 + (v * 3 > top) + (v * 3 > top * 2);
-    u32 back = k == LOOK_IDRIVE ? 0x141312u : k == LOOK_DARK ? 0x2c2c2eu : 0xfafafcu;
-    u32 ink = k == LOOK_IDRIVE ? 0xccb484u : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
+    int x, y, h = look_h(k), r = k == LOOK_IDRIVE ? 6 * 8 : 23 * 8;
     for (y = 0; y < BAR_H; ++y) for (x = 0; x < BAR_W; ++x) pic[y][x] = CLEAR;
-    if (v > top) v = top;
     /* the outer edge is hard: a pixel is either the bar's or the screen's */
     for (y = 0; y < h; ++y) for (x = 0; x < BAR_W; ++x) {
         if (part(x, y, 0, 0, BAR_W * 8, h * 8, r) < 8) continue;
         pic[y][x] = SOLID(back);
         if (k == LOOK_IDRIVE) pic[y][x] = mix(0x6e5c3eu, back, part(x, y, 10, 10, BAR_W * 8 - 20, h * 8 - 20, r - 10), 16);
     }
-    icon(k == LOOK_IDRIVE ? 18 : 20, k == LOOK_IDRIVE ? 15 : 12, waves, !v, SOLID(ink));
+}
+
+static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed loudspeaker */
+{
+    static int framed = -1, icon_was;
+    int x, y, w, waves = !v ? 0 : 1 + (v * 3 > top) + (v * 3 > top * 2);
+    u32 back = k == LOOK_IDRIVE ? 0x141312u : k == LOOK_DARK ? 0x2c2c2eu : 0xfafafcu;
+    u32 ink = k == LOOK_IDRIVE ? 0xccb484u : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
+    if (v > top) v = top;
+    if (framed != (int)k) { look_frame(k, back); framed = (int)k; icon_was = -1; }
+    if (icon_was != waves) {
+        int ix = k == LOOK_IDRIVE ? 18 : 20, iy = k == LOOK_IDRIVE ? 15 : 12;
+        for (y = 0; y < ICON_H; ++y) for (x = 0; x < ICON_W; ++x) pic[iy + y][ix + x] = SOLID(back);
+        icon(ix, iy, waves, !v, SOLID(ink));
+        icon_was = waves;
+    }
     if (k == LOOK_IDRIVE) {
         fill(66 * 8, 18 * 8, 312 * 8, 17 * 8, 0, 0x4b4946u);
         fill(67 * 8, 19 * 8, 310 * 8, 15 * 8, 0, 0x121110u);
@@ -100,6 +114,7 @@ static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed
         for (y = 0; y < 13; ++y)
             for (x = 0; x < w; ++x) pic[20 + y][69 + x] = SOLID(gold[y]);
     } else {
+        for (y = 19; y < 27; ++y) for (x = 66; x < 376; ++x) pic[y][x] = SOLID(back); /* its round ends are mixed with this */
         fill(66 * 8, 19 * 8, 310 * 8, 8 * 8, 32, k == LOOK_DARK ? 0x636366u : 0xd1d1d6u);
         w = 310 * 8 * v / top;
         if (w && w < 64) w = 64;               /* never narrower than it is round */

@@ -5,8 +5,9 @@ but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
-vb4 showed mute, vb6 the earlier start, vb7 the bar at the ends of the scale. The dark look over CarPlay is only tested here,
-and the bar next to a CarPlay from 2026.12.19 on is not tested at all.
+vb4 showed mute, vb6 the earlier start, vb7 the bar at the ends
+of the scale. The dark look over CarPlay and vb12's shorter code are only tested here, and the bar next to a CarPlay from
+2026.12.19 on is not tested at all.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -36,6 +37,10 @@ Seen on that CIC:
   source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.
 - The CIC writes files of its own to `/mnt/hbdebug/core` at a start, so the crash guard only looks at HmiMain's and the bar's.
 
+vb12 is what 20 logs from that car left: all 2882 volume messages listed in them had one byte and came through `CVolumeActual`, so finding out
+which byte it is, a second class and four classes hooked only for the log are gone. A step of the volume now only paints what
+moves, straight into the layer that is already shown.
+
 ## Light or dark CarPlay
 
 The bar is always light over CarPlay (`carplay.dark` makes it dark, by hand). The iPhone does not say when its look changes: in a
@@ -51,14 +56,10 @@ From 2026.12.19 on CarPlay has a "Dark mode" page and tells the iPhone. The way 
 - "Never" says nothing of the iPhone's own look, so there the bar stays light.
 - On 2026-12-28 `kDarkBuilds` had no entry for B1107-501-1123S (F30), where only "Never" and "Always" work so far.
 
-The stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`): `volbar -p` picks
-them out, after everything is installed.
-
 ## At a start
 
 vb3 was ready 42 s after the CIC's clock began: 10 s until HmiMain loads the plugin, 20 s waiting, 6 s watching the new
-process, 5 s searching HmiMain's memory. vb6 waits 5 s, goes on as soon as the bar has made its shared memory, and looks for
-the build's name last. What may not be there so early (graphics, layers, `CVolumeActual`'s object, its connection) is tried
+process, 5 s searching HmiMain's memory. vb6 waits 5 s and goes on as soon as the bar has made its shared memory. What may not be there so early (graphics, layers, `CVolumeActual`'s object, its connection) is tried
 again every 1 to 2 s. After a start that did not finish the next one waits 20 s again.
 
 ## Build and test

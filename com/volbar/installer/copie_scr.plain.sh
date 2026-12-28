@@ -21,7 +21,6 @@ MARGIN_KB=128
 echo "Volume bar @VERSION@" >"$USB/VOLBAR.TXT" || exit 80
 exec >>"$USB/VOLBAR.TXT" 2>&1
 CHANGED=0
-PHONE=
 end() { # end CODE TEXT
     echo "$2"
     sync
@@ -56,11 +55,10 @@ if [ -d "$D/logs" ]; then
         [ -d "$USB/VBLOGS/$N" ] && continue
         L=$USB/VBLOGS/$N
         mkdir "$L"
-        for F in "$D"/logs/* "$D/learned.txt"; do [ -f "$F" ] && cp "$F" "$L/"; done
+        for F in "$D"/logs/*; do [ -f "$F" ] && cp "$F" "$L/"; done
         ls -l "$D" "$D/state" "$R/mnt/hbdebug/core" >"$L/files.txt" 2>&1
         sloginfo >"$L/slog.txt" 2>&1
         echo "LOGS VBLOGS/$N"
-        PHONE=$L/iphone.txt
         break
     done
 fi
@@ -94,6 +92,7 @@ done
 [ -f "$P/VolBar.manifest" ] && { ours || end 82 "STOPPED: Plugins/VBR is not ours"; }
 WRITE=
 for F in VolBar.so VolBar.xml VolBar.manifest; do same "$PAY/$F" "$P/$F" || WRITE="$WRITE $F"; done
+FLASHED=$WRITE
 if [ -n "$WRITE" ]; then
     FREE=
     LAST=
@@ -105,14 +104,16 @@ if [ -n "$WRITE" ]; then
     [ -n "$FREE" ] && [ "$FREE" -ge "$MARGIN_KB" ] || end 87 "STOPPED: less than $MARGIN_KB KB free on the flash, nothing changed"
 fi
 for F in "$D" "$D/state" "$D/logs"; do [ -d "$F" ] || mkdir "$F" || end 88 "STOPPED: cannot make $F"; done
-# off while files are exchanged: a cut here must not start half an install
-[ -f "$D/off" ] || : >"$D/off"
+# off while files are exchanged: a cut here must not start half an install. Nothing to exchange: never off
+for F in volbar libvolhook.so start.sh; do same "$PAY/$F" "$D/$F" || WRITE="$WRITE $F"; done
+[ -z "$WRITE" ] || : >"$D/off"
 for F in volbar libvolhook.so start.sh; do put "$PAY/$F" "$D/$F" 755 || end 89 "STOPPED: the bar stays off"; done
 [ -f "$D/state/held" ] && CHANGED=1
 if [ "$CHANGED" = 1 ] || [ -n "$WRITE" ]; then # not otherwise: a start may be under way (start.sh)
     for F in held starting retry cores ask.run light.run; do rm -f "${D:?}/state/$F"; done
+    rm -f "${D:?}/learned.txt"                 # up to vb11
 fi
-if [ -n "$WRITE" ]; then
+if [ -n "$FLASHED" ]; then
     flash_rw || end 83 "STOPPED: the flash cannot be written, the bar stays off"
     OK=1
     [ -d "$P" ] || mkdir "$P" || OK=0
@@ -129,21 +130,7 @@ for F in demo.on carplay.dark max.txt; do
         CHANGED=1
     fi
 done
-if [ -f "$PAY/set/off" ]; then echo "THE BAR IS OFF (VOLBAR/set/off)"; else rm -f "${D:?}/off"; fi
+if [ -f "$PAY/set/off" ]; then : >"$D/off"; echo "THE BAR IS OFF (VOLBAR/set/off)"; else rm -f "${D:?}/off"; fi
 ls -l "$P" "$D"
 sync
-# last, when all is installed: what the iPhone told CarPlay, if CarPlay's own log is there. Never waited for long
-C=$R/mnt/hbdebug/cpl/logs/cicplay.log
-if [ -n "$PHONE" ] && [ -f "$C" ]; then
-    echo "READING CARPLAY'S LOG"
-    "$D/volbar" -p "$C" "$PHONE" </dev/null >/dev/null 2>&1 &
-    P=$!
-    N=0
-    while [ $N -lt ${PHONE_WAIT:-75} ]; do
-        N=$((N + 1))
-        kill -0 $P 2>/dev/null || break
-        sleep 1
-    done
-    kill $P 2>/dev/null && echo "NOT FINISHED"
-fi
 end 0 "DONE"

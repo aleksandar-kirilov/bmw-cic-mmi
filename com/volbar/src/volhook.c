@@ -41,13 +41,12 @@ int devctl(int, int, void *, u32, int *);
 typedef int (*in_fn)(void *, void *);
 typedef int (*notify_fn)(void *);
 
-static struct hooked { u32 vptr; in_fn orig; u32 *slot; u32 object; volatile u32 seen; } H[VB_NAMES + DONORS];
-static int nh, ndonor0;                        /* H[ndonor0..nh): only lend the HMI thread, for asking */
-static int table = -1;                         /* the connection table's class */
+static struct hooked { u32 vptr; in_fn orig; u32 *slot; u32 object; volatile u32 seen; } H[VB_KINDS + DONORS];
+static int nh = VB_KINDS;                      /* H[VB_KINDS..nh): only lend the HMI thread, for asking */
 static struct vb_shared *S;
 static int (*post)(void *);
 static volatile u8 busy;
-static int lg = -1, volume = -1;
+static int lg = -1;
 static volatile int may_ask, asked;            /* set by our thread; set once it worked */
 static volatile u32 last_call, last_ask;
 static volatile int want;
@@ -67,27 +66,24 @@ static u32 word(u32 a) { return *(volatile u32 *)a; }
 static void table_of(u32 self, struct vb_event *e) /* 8 bytes an entry: id, state */
 {
     u32 n = *(volatile u8 *)(self + TABLE_COUNT), a = word(self + TABLE_ENTRIES), i, c;
-    for (i = 0; i < VB_PROP; ++i) e->prop[i] = 0;
-    if (!e->valid || !readable(a) || (a & 3)) { e->valid = 0; return; }
-    e->prop[0] = (u8)n;
-    for (i = 0; i < n; ++i) {
+    e->valid = word(self + AT_VALID) != 0 && readable(a) && !(a & 3);
+    e->count = e->valid ? (u8)n : 0;
+    e->value = 0;
+    for (i = 0; i < e->count; ++i) {
         c = *(volatile u16 *)(a + 8 * i);
-        if (c == MUTE_ID) e->prop[VB_MUTED] = 1;
-        if (i >= VB_TABLE_MAX) continue;
-        e->prop[1 + 3 * i] = (u8)(c >> 8); e->prop[2 + 3 * i] = (u8)c; e->prop[3 + 3 * i] = (u8)word(a + 8 * i + 4);
+        if (c == MUTE_ID) e->value = 1;
+        if (i < VB_TABLE_MAX) { e->table[i].id = (u16)c; e->table[i].state = (u8)word(a + 8 * i + 4); }
     }
 }
 
-static void note(int id, u32 self, struct vb_event *e)
+static void note(int kind, u32 self, struct vb_event *e)
 {
-    u32 i, n;
+    u32 n;
     if (!take_lock()) { ++S->dropped; return; }
-    e->id = (u8)id;
+    e->kind = (u8)kind;
     e->self = self;
     e->ms = now_ms();
-    e->valid = word(self + AT_VALID) != 0;
-    if (id == table) table_of(self, e);
-    else for (i = 0; i < VB_PROP; ++i) e->prop[i] = ((volatile u8 *)self)[VB_PROP_AT + i];
+    if (kind == VB_TABLE) table_of(self, e);
     n = S->head;
     S->ring[n & (VB_RING - 1)] = *e;
     __asm__ __volatile__("" : : : "memory");
@@ -108,10 +104,10 @@ static int ask(int id) { return ((notify_fn)((u32 *)(H[id].vptr - 8))[E_NOTIFY])
 static void ask_if_due(void)
 {
     u32 t = now_ms();
-    int c = connected(volume);
+    int c = connected(VB_VOLUME);
     if (t - last_call > SILENT_MS || c != 1) want = 1;
     last_call = t;
-    if (asked && !H[volume].seen && t - last_ask > NO_ANSWER_MS) want = 1;
+    if (asked && !H[VB_VOLUME].seen && t - last_ask > NO_ANSWER_MS) want = 1;
     if (!want || t - last_ask < (asked ? ASK_GAP_MS : EARLY_GAP_MS) || !take_lock()) return;
     last_ask = t;
     S->ask_why = 1 - c;
@@ -119,7 +115,7 @@ static void ask_if_due(void)
     busy = 0;                                  /* before the call: the value may come from within it */
     if (c != 1) return;
     S->ask_ms = t;                             /* before: what comes now is the answer, not the knob */
-    S->ask_rc = ask(volume);
+    S->ask_rc = ask(VB_VOLUME);
     asked = 1;
     ++S->asks;
     post(S->sem);
@@ -127,20 +123,21 @@ static void ask_if_due(void)
 
 static int hook(void *self, void *message)
 {
-    u32 v = *(u32 *)self, m = (u32)message, i, d;
+    u32 v = *(u32 *)self, m = (u32)message, d;
     struct vb_event e;
     int id, rc;
     for (id = 0; id < nh && H[id].vptr != v; ++id) ;
     if (id == nh) return 0;                    /* cannot be: only tables listed in H lead here */
     H[id].object = (u32)self;
-    if (id < ndonor0 && m) {                   /* before HmiMain's function: the message is whole then */
-        e.block = *(u8 *)(m + 4); e.fn = *(u16 *)(m + 6); e.op = *(u8 *)(m + 8);
-        d = word(m + 16); i = word(m + 24);
-        e.len = i > 0xffff ? 0xffff : (u16)i;
-        for (i = 0; i < VB_DATA; ++i) e.data[i] = i < e.len && e.len < 4096 && readable(d) ? ((u8 *)d)[i] : 0;
+    if (id < VB_KINDS && m) {                  /* before HmiMain's function: the message is whole then */
+        e.op = *(u8 *)(m + 8);
+        d = word(m + 16);
+        e.len = word(m + 24) > 0xffff ? 0xffff : (u16)word(m + 24);
+        e.value = e.len && readable(d) ? *(u8 *)d : 0;
+        e.count = 0; e.valid = 1;
     }
     rc = H[id].orig(self, message);
-    if (id < ndonor0 && m) { ++H[id].seen; note(id, (u32)self, &e); }
+    if (id < VB_KINDS && m) { ++H[id].seen; note(id, (u32)self, &e); }
     if (may_ask) ask_if_due();
     return rc;
 }
@@ -188,13 +185,12 @@ static u32 ref_add, ref_notify;                /* the base class's entries */
 
 static int code(u32 a) { return a >= 0x08000000u && a < 0x0a000000u && !(a & 1); }
 
-static int add(u32 *vt, u32 bytes, const char *name, int donor)
+static int add(int id, u32 *vt, u32 bytes, const char *name) /* 1: H[id] is this class */
 {
     char b[200];
-    u32 n = put_s(b, 0, donor ? "donor " : "class "), i;
-    struct hooked *h = &H[nh];
+    u32 n = put_s(b, 0, id < VB_KINDS ? "class " : "donor "), i;
+    struct hooked *h = &H[id];
     int same = bytes >= VT_BYTES && vt[E_ADD] == ref_add && vt[E_NOTIFY] == ref_notify;
-    n = put_i(b, n, nh); b[n++] = ' ';
     n = put_s(b, n, name);
     n = put_s(b, n, " vtable "); n = put_x(b, n, (u32)vt, 8);
     n = put_s(b, n, " bytes "); n = put_u(b, n, bytes);
@@ -209,62 +205,29 @@ static int add(u32 *vt, u32 bytes, const char *name, int donor)
     h->vptr = (u32)(vt + 2);
     h->orig = (in_fn)vt[E_IN];
     h->slot = vt + E_IN;
-    ++nh;
     return 1;
 }
 
 static void find_classes(void)
 {
-    static const struct { const char *symbol, *name; } wanted[] = {
-        {"_ZTVN15CPxyAudioMaster13CVolumeActualE", "CVolumeActual"},
-        {"_ZTVN15CPxyAudioMaster12CAMGenVolumeE", "CAMGenVolume"},
-        {"_ZTVN20CPxyConnectionMaster27CHighSyncConnectionTableExtE", VB_TABLE},
-        /* only for the log: who else is told when the volume knob is pushed? */
-        {"_ZTVN15CPxyAudioMaster19CAudioMasterControlE", "CAudioMasterControl"},
-        {"_ZTVN15CPxyAudioMaster30CAudioMasterComfortMuteControlE", "CAudioMasterComfortMuteControl"},
-        {"_ZTVN17CPxyCECenterStack20CAudioVolumeButtonCSE", "CAudioVolumeButtonCS"},
-        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"}};
-    static const char *const donor[DONORS] = {
+    static const char *const wanted[VB_KINDS + DONORS] = {
+        "_ZTVN15CPxyAudioMaster13CVolumeActualE", "_ZTVN20CPxyConnectionMaster27CHighSyncConnectionTableExtE",
         "_ZTVN11CPxyVehicle9CCarSpeedE", "_ZTVN11CPxyVehicle10CCarSpeed2E",
         "_ZTVN11CPxyVehicle13CEngineStatusE", "_ZTVN11CPxyVehicle8CMileageE"};
     u32 i, k;
-    int v;
-    for (k = 0; k < sizeof wanted / sizeof wanted[0]; ++k)
-        for (i = 1; i < nsyms; ++i) {
-            if (!syms[i].section || !syms[i].value || !equal(strings + syms[i].name, wanted[k].symbol)) continue;
-            v = nh;
-            if (add((u32 *)abs_of(syms[i].value), syms[i].size, wanted[k].name, 0)) {
-                S->names[v][put_s(S->names[v], 0, wanted[k].name)] = 0;
-                if (k == 0) volume = v;
-                if (k == 2) table = v;
-            }
-            break;
-        }
-    ndonor0 = nh;
-    for (i = 1; i < nsyms; ++i)
-        for (k = 0; k < DONORS; ++k)
-            if (syms[i].section && syms[i].value && equal(strings + syms[i].name, donor[k]))
-                add((u32 *)abs_of(syms[i].value), syms[i].size, donor[k] + 5, 1);
-}
-
-static void describe(int id, u32 at, const u32 *o) /* one object, as it is now (a copy) */
-{
-    char b[260];
-    u32 n = put_s(b, 0, "object "), i;
-    n = put_i(b, n, id); b[n++] = ' ';
-    n = put_s(b, n, S->names[id]); n = put_s(b, n, " at "); n = put_x(b, n, at, 8);
-    n = put_s(b, n, " proxy "); n = put_x(b, n, o[AT_PROXY / 4], 8);
-    n = put_s(b, n, " fn "); n = put_x(b, n, o[AT_FN / 4] & 0xffff, 4);
-    n = put_s(b, n, " valid "); n = put_u(b, n, o[AT_VALID / 4]);
-    n = put_s(b, n, " +116:");
-    for (i = 0; i < VB_PROP; ++i) { b[n++] = ' '; n = put_x(b, n, ((const u8 *)o)[VB_PROP_AT + i], 2); }
-    line(b, n);
+    for (i = 1; i < nsyms; ++i) {
+        const char *s = strings + syms[i].name;
+        if (!syms[i].section || !syms[i].value || !starts(s, "_ZTVN")) continue;
+        for (k = 0; k < VB_KINDS + DONORS && !equal(s, wanted[k]); ++k) ;
+        if (k < VB_KINDS || (k < VB_KINDS + DONORS && nh < VB_KINDS + DONORS))
+            nh += add(k < VB_KINDS ? (int)k : nh, (u32 *)abs_of(syms[i].value), syms[i].size, s + 5) && k >= VB_KINDS;
+    }
 }
 
 /* Once: HmiMain's own data (never devices or stacks), read through /proc so that nothing can fault. */
 #define MAPS 1200
 #define CHUNK 32768
-static u32 maps[MAPS * 12], chunk[CHUNK / 4], one[(VB_PROP_AT + VB_PROP) / 4];
+static u32 maps[MAPS * 12], chunk[CHUNK / 4], one[AT_VALID / 4 + 1]; /* one: an object, up to its last word used */
 static int proc_open(void)
 {
     char b[40];
@@ -273,68 +236,49 @@ static int proc_open(void)
     b[put_s(b, n, "/as")] = 0;
     return open(b, O_RD);
 }
-enum { A_BUILD, A_OBJECT, A_APP };             /* the build's name; an object of class id; the application manager */
-static void search(int what, int id)
+static int within(u32 a, const void *p, u32 bytes) { return a - (u32)p < bytes; }
+
+/* The object that begins with vptr, 0 if there is none: the application manager is one of HmiMain's own variables, a value's
+ * object is on its heap. */
+static u32 find(u32 vptr, int app)
 {
-    int fd = proc_open(), n = 0, i, k, found = 0;
-    u32 kb = 0, at, o, w, end;
-    char b[160];
+    int fd = proc_open(), n = 0, i;
+    u32 kb = 0, at, o, w, end, found = 0;
+    char b[120];
     if (fd < 0 || devctl(fd, 0x40300802 /* DCMD_PROC_MAPINFO */, maps, sizeof maps, &n) != 0) {
         say("no list of HmiMain's memory");
         if (fd >= 0) close(fd);
-        return;
+        return 0;
     }
     if (n > MAPS) n = MAPS;
     for (i = 0; i < n && kb < 98304 && !found; ++i) {
         const u32 *m = maps + i * 12;          /* address (64 bit), size (64 bit), flags */
         if (m[1] || m[3] || (m[4] & 0x11000)) continue;            /* MAP_PHYS, MAP_STACK */
-        if (what == A_OBJECT ? (m[4] & 0x303) != 0x302 : (m[4] & 0x100) == 0 || m[0] < 0x08000000u || m[0] >= 0x0a000000u) continue;
-        if (what == A_APP && !(m[4] & 0x200)) continue;            /* it is one of HmiMain's own variables */
-        for (at = m[0], end = m[0] + m[2]; at < end; at += CHUNK) {
+        if (app ? (m[4] & 0x300) != 0x300 || m[0] < 0x08000000u || m[0] >= 0x0a000000u : (m[4] & 0x303) != 0x302) continue;
+        for (at = m[0], end = m[0] + m[2]; at < end && !found; at += CHUNK) {
             u32 want = end - at < CHUNK ? end - at : CHUNK;
             if (lseek(fd, (long)at, 0) != (long)at || read(fd, chunk, want) != (int)want) continue;
             kb += want >> 10;
-            for (o = 0; o + 4 <= want; o += 4) {
-                w = chunk[o >> 2];
-                if (what == A_BUILD) {                /* "CIC_L6_1107_Release B1107-..." */
-                    if (w != 0x5f434943u || ((u8 *)chunk)[o + 4] != 'L' || ((u8 *)chunk)[o + 5] > '9' || o + 100 > want) continue;
-                    k = (int)put_s(b, 0, "HmiMain ");
-                    for (w = 0; w < 90; ++w) { char c = ((char *)chunk)[o + w]; if (c < ' ' || c > '~') break; b[k++] = c; }
-                    line(b, (u32)k);
-                    found = 1;
-                    break;
-                }
-                if (what == A_APP) {
-                    w = at + o;
-                    if (chunk[o >> 2] != S->app_vptr || (w >= (u32)chunk && w < (u32)chunk + CHUNK) || (w >= (u32)one && w < (u32)one + sizeof one)) continue;
-                    if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one) continue;
-                    if (one[0] != S->app_vptr || one[VB_APP / 4] > 63) continue;
-                    k = (int)put_s(b, 0, "application manager at "); k = (int)put_x(b, (u32)k, w, 8);
-                    k = (int)put_s(b, (u32)k, " in front "); line(b, put_u(b, (u32)k, one[VB_APP / 4]));
-                    S->app_at = w;
-                    found = 1;
-                    break;
-                }
-                if (w != H[id].vptr) continue;
+            for (o = 0; o + 4 <= want && !found; o += 4) {
                 w = at + o;
-                if ((w >= (u32)H && w < (u32)(H + VB_NAMES + DONORS)) || (w >= (u32)chunk && w < (u32)chunk + CHUNK)) continue;
+                if (chunk[o >> 2] != vptr || within(w, H, sizeof H) || within(w, chunk, CHUNK) || within(w, one, sizeof one)) continue;
                 /* the copy may be old by now: read again, and still not touched directly */
-                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != H[id].vptr) continue;
+                if (lseek(fd, (long)w, 0) != (long)w || read(fd, one, sizeof one) != (int)sizeof one || one[0] != vptr) continue;
                 /* copies of old objects are on stacks and in freed memory */
-                if (!readable(one[AT_PROXY / 4]) || (one[AT_PROXY / 4] & 3) || one[AT_VALID / 4] > 1 || (one[AT_FN / 4] & 0xf000)) continue;
-                found = 1;
-                describe(id, w, one);
-                H[id].object = w;
-                break;
+                if (app ? one[VB_APP / 4] > 63 : !readable(one[AT_PROXY / 4]) || (one[AT_PROXY / 4] & 3) || one[AT_VALID / 4] > 1 ||
+                    (one[AT_FN / 4] & 0xf000)) continue;
+                found = w;
             }
-            if (found) break;
             usleep(3000);
         }
     }
     close(fd);
-    i = (int)put_s(b, 0, "searched KB "); i = (int)put_u(b, (u32)i, kb);
-    i = (int)put_s(b, (u32)i, " found "); line(b, put_i(b, (u32)i, found));
+    n = (int)put_s(b, 0, app ? "application manager at " : "CVolumeActual at ");
+    n = (int)put_x(b, (u32)n, found, 8);
+    n = (int)put_s(b, (u32)n, ", searched KB "); line(b, put_u(b, (u32)n, kb));
+    return found;
 }
+static void find_app(void) { if (S->app_vptr && !S->app_at) S->app_at = find(S->app_vptr, 1); }
 
 static int mark(const char *path)              /* 0: do not ask */
 {
@@ -350,9 +294,12 @@ static int mark(const char *path)              /* 0: do not ask */
 static void let_ask(void)                      /* hook() may ask as soon as this is through */
 {
     int i;
-    if (volume < 0) { say("no CVolumeActual to ask"); return; }
-    for (i = 0; i < 30 && !H[volume].object; ++i) { if (i) usleep(2000000); search(A_OBJECT, volume); } /* made late: look again */
-    if (!H[volume].object) { say("CVolumeActual has no object: not asked"); return; }
+    if (!H[VB_VOLUME].slot) { say("no CVolumeActual to ask"); return; }
+    for (i = 0; i < 30 && !H[VB_VOLUME].object; ++i) { /* made late: look again */
+        if (i) usleep(2000000);
+        H[VB_VOLUME].object = find(H[VB_VOLUME].vptr, 0);
+    }
+    if (!H[VB_VOLUME].object) { say("CVolumeActual has no object: not asked"); return; }
     if (!mark(ASK_MARK)) return;
     last_ask = now_ms() - ASK_GAP_MS;
     want = 1;
@@ -378,9 +325,9 @@ __attribute__((visibility("default"))) void volhook_run(void)
 {
     void *self = dlopen(0, NOW), *libc = dlopen(VB_LIBC, NOW);
     u32 *ref;
-    int fd, k;
+    int fd, k, n;
     char b[80];
-    if (nh) return;
+    if (S) return;
     lg = open(VB_LOGS "/hook.log", O_WR | O_CREATE | O_APPENDING, 0644);
     if (lg >= 0 && lseek(lg, 0, 2) > LOG_MAX) { close(lg); lg = open(VB_LOGS "/hook.log", O_WR | O_CREATE | O_TRUNCATE, 0644); }
     say("=== hook " VB_VERSION);
@@ -395,16 +342,16 @@ __attribute__((visibility("default"))) void volhook_run(void)
     ref_notify = ref[E_NOTIFY];
     if (!code(ref_add) || !code(ref_notify)) { say("HmiMain's base class not recognised: nothing hooked"); goto out; }
     find_classes();
-    for (k = 0; k < nh; ++k) *H[k].slot = (u32)hook;                /* one aligned store each */
-    k = (int)put_s(b, 0, "hooked "); line(b, put_i(b, (u32)k, nh));
+    for (k = n = 0; k < nh; ++k) if (H[k].slot) { *H[k].slot = (u32)hook; ++n; } /* one aligned store each */
+    line(b, put_i(b, put_s(b, 0, "hooked "), n));
     if (lg >= 0) fsync(lg);
     ref = (u32 *)dlsym(self, "_ZTV22CHmiApplicationManager");
-    if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); search(A_APP, 0); }
+    if (ref) { S->pid = (u32)getpid(); S->app_vptr = (u32)(ref + 2); }
+    find_app();
     let_ask();
-    search(A_BUILD, 0);                           /* only for the log, and slow: after what the bar waits for */
-    if (ref && !S->app_at) search(A_APP, 0);
+    find_app();
     see_it_asked();
-    if (ref && !S->app_at) search(A_APP, 0);
+    find_app();
     if (!S->app_at) say("no application manager: the bar stays away from any video");
     say("start done");
 out:

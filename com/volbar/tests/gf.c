@@ -39,6 +39,7 @@ int gf_layer_update(void *l, unsigned f) {
     if (x->key && getenv("NOKEY")) return 22;
     if (x->on) { struct surf *s = x->s; if (x->src[2] - x->src[0] != x->dst[2] - x->dst[0] || x->src[3] - x->src[1] != x->dst[3] - x->dst[1] || x->src[2] >= s->w || x->src[3] >= s->h || x->dst[0] < 0 || x->dst[2] > 1279 || x->dst[1] < 0 || x->dst[3] > 479) BAD("viewports");
         if (getenv("SHOTS")) { char p[200]; sprintf(p, "%s/%03d_%d.ppm", getenv("SHOTS"), shots++, x->dst[1]); FILE *o = fopen(p, "w"); int h = x->src[3] + 1; fprintf(o, "P6 %d %d 255\n", s->w, h); for (int i = 0; i < s->w * h; ++i) { unsigned c = s->p[i]; if (!c) c = x->key ? 0xff00ff : 0; fputc(c >> 16, o); fputc(c >> 8, o); fputc(c, o); } fclose(o); } }
+    if (!x->on && D[x->n].on && !x->key && x->s) { struct surf *s = x->s; int n = 0; for (int i = 0; i < s->w; ++i) n += s->p[26 * s->w + i] == 0xff9e8a61; fprintf(stderr, "GF off, gold %d\n", n); }
     D[x->n].on = x->on; memcpy(D[x->n].src, x->src, 32); return 0; }
 int gf_display_get_layer_order(void *d, unsigned n, unsigned *o) { (void)d; if (n != 8) BAD("order size"); memcpy(o, O, 32); return 0; }
 int gf_display_set_layer_order(void *d, unsigned *o, unsigned f) { (void)d; (void)f; unsigned s = 0; for (int i = 0; i < 8; ++i) s |= 1u << o[i]; if (s != 255) BAD("order"); memcpy(O, o, 32); return 0; }

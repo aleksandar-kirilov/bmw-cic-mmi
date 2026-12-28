@@ -3,11 +3,8 @@
  * change) does it look after its layer.
  *
  * The picture is on a hardware layer of its own, one that nobody uses, moved to the front while it is up. HmiMain's menu,
- * CarPlay, films and the camera are on other layers and are never written to. Under the camera and PDC the bar stays away.
- * usage: volbar */
+ * CarPlay, films and the camera are on other layers and are never written to. Under the camera and PDC the bar stays away. */
 #include "shared.h"
-#include "learn.h"
-#include "iphone.h"
 #include "look.h"
 
 int gf_dev_attach(void **, const char *, void *);
@@ -45,7 +42,6 @@ int gf_draw_flush(void *);
 #define TICK_MS 15                             /* while it is up: messages; the layer every LOOK_MS */
 #define LOOK_MS 50
 #define TOP_DEFAULT 60
-#define LEARNED VB_DIR "/learned.txt"
 #ifndef CARPLAY_ON
 #define CARPLAY_ON "/dev/shmem/cpl.route"      /* the CarPlay plugin: there while it holds the video route */
 #endif
@@ -54,7 +50,7 @@ int gf_draw_flush(void *);
 
 /* ---------- log ---------- */
 static int lg = -1;
-static u32 written;
+static u32 written, synced;
 static void line(char *b, u32 n)
 {
     static char out[420];
@@ -248,7 +244,7 @@ static int now_look = -2;
 static void show(int v, int top)
 {
     struct state s;
-    int k = screen(), rc;
+    int k = screen(), rc, was_look = now_look;
     static const char *was_scene;
     static int was_app = -2;
     if (scene != was_scene || app != was_app) {
@@ -266,6 +262,7 @@ static void show(int v, int top)
     if (mine < 0 && claim() != 0) return;
     look_paint((enum look)k, v, top);
     draw();
+    if (shown && k == was_look) return;        /* only another level: the layer shows what is drawn, look_after() the rest */
     rc = place((enum look)k);
     if (rc) { say2("layer not shown: ", rc, 0, 0); gf_layer_disable(own); gf_layer_update(own, 0); shown = 0; let_go(); return; }
     rc = move_to(nl - 1);
@@ -278,59 +275,34 @@ static void look_after(int v, int top)         /* while it is up */
     struct state s;
     if (screen() != now_look) { show(v, top); return; }
     if (look_at(mine, &s) != 0) return;
-    if (!s.on || !is_ours(&s)) { say(s.on ? "layer changed" : "layer was switched off: again"); show(v, top); return; }
+    if (!s.on || !is_ours(&s)) {
+        say(s.on ? "layer changed" : "layer was switched off: again");
+        now_look = -2;                         /* all of it anew */
+        show(v, top);
+        return;
+    }
     move_to(nl - 1);
 }
 
 /* ---------- messages ---------- */
-static struct learn L[VB_NAMES];
-static int volume = -1, by = -1, top = TOP_DEFAULT;
+static int volume = -1, top = TOP_DEFAULT;
 static int listed = -1, muted = -1;            /* mute in HmiMain's table: the last message, and as shown; -1 unknown */
 
-static void log_event(const struct vb_event *e)
+static void log_table(const struct vb_event *e) /* the connections, when they change: which one is mute? */
 {
-    static struct vb_event last[VB_NAMES];
-    static u8 have[VB_NAMES];
-    static u32 again[VB_NAMES];
-    struct vb_event *p = &last[e->id];
-    char b[330];
-    u32 n, i, m = e->len < VB_DATA ? e->len : VB_DATA;
-    int same = have[e->id] && p->fn == e->fn && p->op == e->op && p->len == e->len && p->valid == e->valid;
-    for (i = 0; same && i < VB_DATA; ++i) same = p->data[i] == e->data[i];
-    /* the object's own bytes: the rest of them is other data, different in each of HmiMain's three objects of a class */
-    if (equal(S->names[e->id], VB_TABLE)) for (i = 0; same && i < VB_PROP; ++i) same = p->prop[i] == e->prop[i];
-    if (same) { ++again[e->id]; return; }
-    n = put_s(b, 0, "message "); n = put_s(b, n, S->names[e->id]);
-    n = put_s(b, n, " at "); n = put_u(b, n, e->ms);
-    n = put_s(b, n, " block "); n = put_x(b, n, e->block, 2); n = put_s(b, n, " fn "); n = put_x(b, n, e->fn, 3);
-    n = put_s(b, n, " op "); n = put_u(b, n, e->op); n = put_s(b, n, " len "); n = put_u(b, n, e->len); b[n++] = ':';
-    for (i = 0; i < m; ++i) { b[n++] = ' '; n = put_x(b, n, e->data[i], 2); }
-    n = put_s(b, n, " | valid "); n = put_u(b, n, e->valid); n = put_s(b, n, " +116:");
-    for (i = 0; i < VB_PROP; ++i) { b[n++] = ' '; n = put_x(b, n, e->prop[i], 2); }
-    if (again[e->id]) { n = put_s(b, n, " (not listed before: "); n = put_u(b, n, again[e->id]); b[n++] = ')'; }
+    static struct vb_event last;
+    static int have;
+    char b[200];
+    u32 n = put_s(b, 0, "connections"), i, same = have && last.count == e->count;
+    for (i = 0; i < e->count && i < VB_TABLE_MAX; ++i) {
+        if (last.table[i].id != e->table[i].id || last.table[i].state != e->table[i].state) same = 0;
+        b[n++] = ' '; n = put_x(b, n, e->table[i].id, 4); b[n++] = '/'; n = put_u(b, n, e->table[i].state);
+    }
+    if (same) return;
+    last = *e; have = 1;
     line(b, n);
-    again[e->id] = 0; have[e->id] = 1; *p = *e;
 }
 
-/* learned.txt: "<class> <length> <byte>" */
-static void keep_learned(int id)
-{
-    char b[80];
-    u32 n = put_s(b, 0, S->names[id]);
-    int f;
-    b[n++] = ' '; n = put_i(b, n, L[id].len); b[n++] = ' '; n = put_i(b, n, L[id].at); b[n++] = '\n';
-    if ((f = open(LEARNED, O_WR | O_CREATE | O_TRUNCATE, 0644)) >= 0) { write(f, b, n); fsync(f); close(f); }
-    n = put_s(b, 0, "learned: "); n = put_s(b, n, S->names[id]);
-    line(b, put_i(b, put_s(b, n, " byte "), L[id].at));
-}
-static char kept[80];
-static int number(const char *s, int *at)      /* -1: none there */
-{
-    int v = -1;
-    while (s[*at] == ' ') ++*at;
-    for (; s[*at] >= '0' && s[*at] <= '9' && v < 100000; ++*at) v = (v < 0 ? 0 : v * 10) + s[*at] - '0';
-    return v;
-}
 static int read_file(const char *path, char *to, int room)
 {
     int f = open(path, O_RD), n = f < 0 ? 0 : read(f, to, (u32)room - 1);
@@ -338,14 +310,12 @@ static int read_file(const char *path, char *to, int room)
     to[n > 0 ? n : 0] = 0;
     return n > 0;
 }
-static void use_learned(int id)                /* once the hook has named the class */
+static int number(const char *s)               /* -1: none there */
 {
-    int i = 0, len, at;
-    while (kept[i] && kept[i] == S->names[id][i]) ++i;
-    if (!i || kept[i] != ' ' || S->names[id][i]) return;
-    len = number(kept, &i); at = number(kept, &i);
-    if (len < 1 || at < 0 || at >= len || at >= VB_DATA) return;
-    L[id].settled = 1; L[id].len = len; L[id].at = at;
+    int v = -1;
+    while (*s == ' ') ++s;
+    for (; *s >= '0' && *s <= '9' && v < 100000; ++s) v = (v < 0 ? 0 : v * 10) + *s - '0';
+    return v;
 }
 
 /* Turned on at 0 or at the top, the car sends the same value again, to each of HmiMain's objects (seen in a drive's log:
@@ -369,33 +339,26 @@ static int turned_on(const struct vb_event *e, int changed)
 
 static int take(const struct vb_event *e)      /* 1: the volume changed; 2: it cannot, but the knob was turned */
 {
-    static u8 asked[VB_NAMES];
-    int v, before, rank;
-    if (e->id >= VB_NAMES) return 0;
-    log_event(e);
-    if (equal(S->names[e->id], VB_TABLE)) {
-        if (e->valid) listed = e->prop[VB_MUTED];
+    static int odd;
+    if (e->kind == VB_TABLE) {
+        log_table(e);
+        if (e->valid) listed = e->value;
         return 0;
     }
-    rank = equal(S->names[e->id], "CVolumeActual") ? 2 : equal(S->names[e->id], "CAMGenVolume") ? 1 : 0;
-    if (!rank) return 0;
-    if (!asked[e->id]) { asked[e->id] = 1; use_learned(e->id); }
-    before = L[e->id].settled || e->len == 1;  /* nothing to learn from one byte */
-    v = learn_take(&L[e->id], e);
-    if (v < 0) return 0;
-    if (!before) keep_learned(e->id);
-    if (by >= 0 && by != e->id && rank == 1) return 0;             /* CVolumeActual is the one, once it is understood */
-    if (by == e->id && v == volume) return turned_on(e, 0) ? 2 : 0;
-    if (by < 0 && before) {                    /* the first after a start is what it was, not a change */
-        by = e->id; volume = v;
-        turned_on(e, 1);
-        say2("volume at the start ", v, 0, 0);
+    if (e->op != OP_STATUS || e->len != 1 || e->value > VOLUME_TOP) { /* never seen on a CIC: one byte, 0 to 60 */
+        if (odd++ < 20) { say2("not a volume: operation ", e->op, ", length ", e->len); say2("  its first byte ", e->value, 0, 0); }
         return 0;
     }
-    by = e->id; volume = v;
-    if (v > top) top = v;
-    say2("volume ", v, " of ", top);
+    if (e->value == volume) return turned_on(e, 0) ? 2 : 0;
     turned_on(e, 1);
+    if (volume < 0) {                          /* the first after a start is what it was, not a change */
+        volume = e->value;
+        say2("volume at the start ", volume, 0, 0);
+        return 0;
+    }
+    volume = e->value;
+    if (volume > top) top = volume;
+    say2("volume ", volume, " of ", top);
     return 1;
 }
 
@@ -465,14 +428,13 @@ static int graphics(void)                      /* 0: ready; -1: not yet; 1: neve
     return 0;
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
     void *libc;
     int (*wait)(void *);
     char b[200];
     u32 done = 0, until = 0, lost = 0, looked = 0, asks = 0;
     int i, rc, level = 0;                      /* what the bar shows */
-    if (argc == 4 && equal(argv[1], "-p")) return iphone_lines(argv[2], argv[3]);
     for (i = 3; i < 200; ++i) close(i);        /* HmiMain's, come down through the shell */
     old_logs();
     lg = open(LOG_FILE, O_WR | O_CREATE | O_TRUNCATE, 0644);
@@ -482,8 +444,7 @@ int main(int argc, char **argv)
     wait = libc ? (int (*)(void *))dlsym(libc, "sem_wait") : 0;
     if (!wait) { say("no semaphores"); return 1; }
     if ((i = open(VB_READY, O_WR | O_CREATE | O_TRUNCATE, 0644)) >= 0) close(i);
-    read_file(LEARNED, kept, sizeof kept);
-    if (read_file(VB_DIR "/max.txt", b, 16)) { i = 0; rc = number(b, &i); if (rc >= 10 && rc <= VOLUME_TOP) top = rc; }
+    if (read_file(VB_DIR "/max.txt", b, 16)) { rc = number(b); if (rc >= 10 && rc <= VOLUME_TOP) top = rc; }
 
     for (i = 0; (rc = graphics()) < 0 && i < GF_TRIES; ++i) usleep(1000000); /* early in the CIC's start */
     if (rc < 0) say("no graphics: only logging");
@@ -495,7 +456,7 @@ int main(int argc, char **argv)
 
     for (;;) {
         if (!shown) {
-            if (lg >= 0) fsync(lg);
+            if (lg >= 0 && written != synced) { fsync(lg); synced = written; }
             while (S->head == done && S->asks == asks) wait(S->sem); /* asleep here nearly all of the time */
         }
         if (S->head - done > VB_RING) { say2("messages lost: ", (int)(S->head - done - VB_RING), 0, 0); done = S->head - VB_RING; }
