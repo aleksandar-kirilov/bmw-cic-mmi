@@ -142,6 +142,8 @@ int cicplay_take_request_ui(void);
 int cicplay_call_state(void);
 void cicplay_night(int);
 void cicplay_screen_visible(int);
+void volbar_start(int (*)(const char*));   /* volbar.h */
+void volbar_stop(void);
 }
 
 namespace {
@@ -6428,18 +6430,18 @@ static int ao_set(int on) {
     clog("Auto-open off");
     return 1;
 }
-/* ---------------- Settings button and its page (CPPlugin.xml 520..526, 550..561, 566, 600..606) ---------------- */
+/* ---------------- Settings button and its page (CPPlugin.xml 520..527, 550..561, 566, 567, 600..607) ---------------- */
 /* Main page: Settings (action 520) opens page 600 with its actionEvent (triggerEvent, as page 410 is): Logging (521)
- * Auto-open (522) and CIC messages (526, popups.on), one press on or off, Dark mode (525, "Dark mode: <choice>"), which opens the "Dark mode" page,
+ * Auto-open (522), CIC messages (526, popups.on) and Volume bar (527, volbar.on), one press on or off, Dark mode (525, "Dark mode: <choice>"), which opens the "Dark mode" page,
  * and a note that is only there when a change could not be saved. The rows switched by a press are
  * BMW's checkboxes: model is a raBoolModel, the tick, textModel the text. HmiMain does not move the tick on a press, it
  * only shows the model, so the tick is what this code last sent: how the setting really is. The page's title is its
  * hmiState's textModel; its text= is the English one. Runs on the HMI thread (CPPlugin.so's onSetting). */
 enum {
-    SET_ACTIONS = 5,                                                           /* 520..522, then 525, 526 (CPPlugin.so's 3, 4) */
+    SET_ACTIONS = 6,                                                           /* 520..522, then 525..527 (CPPlugin.so's 3..5) */
     SET_M_TITLE = 550, SET_M_LOGS = 551, SET_M_AUTO = 552, SET_M_NOTE = 553, SET_M_DARK = 554,   /* texts */
-    SET_M_POPUPS = 555,
-    SET_T_LOGS = 560, SET_T_AUTO = 561, SET_T_POPUPS = 566,                    /* ticks */
+    SET_M_POPUPS = 555, SET_M_VOLBAR = 556,
+    SET_T_LOGS = 560, SET_T_AUTO = 561, SET_T_POPUPS = 566, SET_T_VOLBAR = 567,   /* ticks */
     SET_EV_PAGE = 524                                                          /* actionEvent 524 -> hmiAction 523 -> page 600 */
 };
 static volatile int g_set_auto = 0;      /* auto-open's tick */
@@ -6473,6 +6475,9 @@ static void set_send(void* app) {
     n = set_tick(app, SET_T_POPUPS, file_exists(CPL_POPUPS_ON), b, sizeof b);
     b[cpl_set_put(b, n, sizeof b, CPL_S_POPUPS, g_lang)] = 0;
     ui(app, SET_M_POPUPS, b);
+    n = set_tick(app, SET_T_VOLBAR, file_exists(CPL_VOLBAR_ON), b, sizeof b);
+    b[cpl_set_put(b, n, sizeof b, CPL_S_VOLBAR, g_lang)] = 0;
+    ui(app, SET_M_VOLBAR, b);
     n = tr_append(b, 0, sizeof b, CPL_MSG_DARK_ROW);
     b[tr_append(b, n, sizeof b, kDarkText[g_dark_mode])] = 0;
     ui(app, SET_M_DARK, b);
@@ -6533,7 +6538,15 @@ static int popups_set(int on) {
     clog(on ? "CIC messages over CarPlay on" : "CIC messages over CarPlay off");
     return 1;
 }
-/* CPPlugin.so's onSetting: i 0..2 = action - 520, 3 = action 525, 4 = 526. Returns 1 when CPPlugin.so is to switch logging (its
+/* Volume bar: volbar.on made or removed, and followed at once. 1 ok, 0 it stays as it is. */
+static int volbar_set(int on) {
+    if (on) touch(CPL_VOLBAR_ON, 1); else unlink(CPL_VOLBAR_ON);
+    if (file_exists(CPL_VOLBAR_ON) != on) return 0;
+    clog(on ? "volume bar on" : "volume bar off");
+    if (on) volbar_start(&clog); else volbar_stop();
+    return 1;
+}
+/* CPPlugin.so's onSetting: i 0..2 = action - 520, 3 = action 525, 4 = 526, 5 = 527. Returns 1 when CPPlugin.so is to switch logging (its
  * file and flag). */
 static int set_action(void* app, int i) {
     if (i == 0) {
@@ -6554,6 +6567,12 @@ static int set_action(void* app, int i) {
     if (i == 4) {                 /* CIC messages */
         g_set_failed = !popups_set(!file_exists(CPL_POPUPS_ON));
         if (g_set_failed) clog("settings: popups.on NOT written");
+        set_show(app);
+        return 0;
+    }
+    if (i == 5) {                 /* Volume bar */
+        g_set_failed = !volbar_set(!file_exists(CPL_VOLBAR_ON));
+        if (g_set_failed) clog("settings: volbar.on NOT written");
         set_show(app);
         return 0;
     }
@@ -6813,6 +6832,7 @@ static void hmi_destroy() {
     if (g_iba_target_live && pthread_self() == g_iba_tid) {
         typedef void (*Dtor)(void*); ((Dtor)iba_a(0x08d6ed6cUL))(g_iba_target); g_iba_target_live = 0;
     }
+    volbar_stop();
     cpl_meta_hmi_stop();   /* the entertainment page's and status bar's texts put back */
     g_app = 0;
 }
@@ -6878,6 +6898,7 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     meta_hmi_bind();
     /* without popups.on nothing of HmiMain's is patched */
     if (!g_fs.looked && file_exists(CPL_POPUPS_ON)) fs_lookup();
+    if (file_exists(CPL_VOLBAR_ON)) volbar_start(&clog);
 #else
     if (!g_iba_marshal_ok) iba_capture_pu();
 #endif
@@ -6910,7 +6931,7 @@ extern "C" void cicplay_hmi_status(void* app, const char* en) {
     else status_remember(en);
 }
 
-/* The Settings button and its rows (CPPlugin.so's onSetting, HMI thread): i = action id - 520, 3 for 525, 4 for 526. Returns 1 when
+/* The Settings button and its rows (CPPlugin.so's onSetting, HMI thread): i = action id - 520, 3..5 for 525..527. Returns 1 when
  * CPPlugin.so is to switch logging on or off itself (it owns logs.on and its own flag). */
 extern "C" int cicplay_hmi_settings(void* app, int i) {
     return app && i >= 0 && i < SET_ACTIONS ? set_action(app, i) : 0;
