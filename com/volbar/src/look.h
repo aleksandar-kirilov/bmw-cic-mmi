@@ -75,11 +75,15 @@ static void icon(int x, int y, int waves, int muted, u32 c)
     }
 }
 
+/* iDrive's own: a progress bar's rows, top to bottom, and a title's text, read off a picture of its CD/Multimedia page */
+static const u32 gold[13] = {0xdfdbce, 0xcabeaa, 0xc2b296, 0xb6a68a, 0xae9a79, 0xa6926d, 0x9e8a61, 0x968259, 0x96794d, 0x967d51,
+    0x967d51, 0x967d51, 0x6d5d39};
+
 static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed loudspeaker */
 {
     int x, y, w, h = look_h(k), r = k == LOOK_IDRIVE ? 6 * 8 : 23 * 8, waves = !v ? 0 : 1 + (v * 3 > top) + (v * 3 > top * 2);
     u32 back = k == LOOK_IDRIVE ? 0x141312u : k == LOOK_DARK ? 0x2c2c2eu : 0xfafafcu;
-    u32 ink = k == LOOK_IDRIVE ? 0xf5e6a0u : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
+    u32 ink = k == LOOK_IDRIVE ? 0xccb484u : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
     for (y = 0; y < BAR_H; ++y) for (x = 0; x < BAR_W; ++x) pic[y][x] = CLEAR;
     if (v > top) v = top;
     /* the outer edge is hard: a pixel is either the bar's or the screen's */
@@ -94,7 +98,7 @@ static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed
         fill(67 * 8, 19 * 8, 310 * 8, 15 * 8, 0, 0x121110u);
         w = 306 * v / top;
         for (y = 0; y < 13; ++y)
-            for (x = 0; x < w; ++x) pic[20 + y][69 + x] = y < 6 ? mix(0xf5e6a0u, 0xe6d48cu, y, 6) : mix(0xe6d48cu, 0xcdb970u, y - 6, 6);
+            for (x = 0; x < w; ++x) pic[20 + y][69 + x] = SOLID(gold[y]);
     } else {
         fill(66 * 8, 19 * 8, 310 * 8, 8 * 8, 32, k == LOOK_DARK ? 0x636366u : 0xd1d1d6u);
         w = 310 * 8 * v / top;
