@@ -190,9 +190,11 @@ static int place(enum look k)
 
 static void hide(void)
 {
+    struct state s;
     int rc;
     if (!shown) return;
     shown = 0;
+    if (look_at(mine, &s) == 0 && s.on && !is_ours(&s)) { let_go(); return; } /* somebody else's by now: stays on */
     gf_layer_disable(own);
     gf_layer_set_chroma(own, key_off);
     gf_layer_set_src_viewport(own, was.src[0], was.src[1], was.src[2], was.src[3]);
@@ -220,17 +222,18 @@ static int application(void)
     return (int)o[VOLBAR_APP / 4];
 }
 
-/* What is on screen: the menus or a film, CarPlay, or a camera (-1: the bar stays away). Camera, film and CarPlay share a
- * layer; the application tells the camera: 11 parking, PDC, rear and top view, 12 side view, 13 night vision. */
+/* What is on screen: the menus or a film, CarPlay, or a camera or PDC (-1: the bar stays away). Camera, film and CarPlay
+ * share a layer and PDC may have no picture, so only the application tells: 11 parking, PDC, rear and top view, 12 side view,
+ * 13 night vision. Not known (-1): stays away too. */
 static int screen(void)
 {
     struct state s;
     int app = application();
-    if (app >= 11 && app <= 13) return -1;
+    if (app < 0 || (app >= 11 && app <= 13)) return -1;
     if (!peek[VIDEO] || look_at(VIDEO, &s) != 0 || !s.on) return LOOK_IDRIVE;
     if (access(CPL_ROUTE_LOCK, F_OK) == 0 && s.dst[0] == 0 && s.dst[1] == 0 && s.dst[2] >= SX - 2 && s.dst[3] >= SY - 2)
         return S->dark ? LOOK_DARK : LOOK_LIGHT;
-    return app < 0 ? -1 : LOOK_IDRIVE;
+    return LOOK_IDRIVE;
 }
 
 static int now_look = -2;

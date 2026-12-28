@@ -201,6 +201,8 @@ installing.
 picture is drawn by a small program of its own, `volbar`, on a hardware layer nobody uses. Over CarPlay it is dark
 while [Dark mode](#dark-mode) has CarPlay dark, otherwise light: also with **Never**, when the iPhone's own look is not
 known. If the CIC does not get through its start twice in a row with it, the setting is switched off.
+In a HmiMain that is not in the [table](#supported-hmimain-builds) and in `B0909-500-0920E` nothing is hooked, and the row says
+"Volume bar (noHMI)".
 
 ## Languages
 

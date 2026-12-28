@@ -6450,6 +6450,7 @@ static volatile int g_set_auto = 0;      /* auto-open's tick */
 static volatile int g_set_failed = 0;    /* the last change could not be saved */
 static volatile int g_set_shown = 0;     /* the page has been filled in once */
 
+static int volbar_fits();
 /* A row's tick; b: the start of its text, a '*' if HmiMain cannot be told the tick. */
 static unsigned set_tick(void* app, unsigned model, int on, char* b, unsigned cap) {
     return host_tick(app, model, on) || !on ? 0 : put_cap(b, 0, cap, "* ");
@@ -6477,8 +6478,15 @@ static void set_send(void* app) {
     n = set_tick(app, SET_T_POPUPS, file_exists(CPL_POPUPS_ON), b, sizeof b);
     b[cpl_set_put(b, n, sizeof b, CPL_S_POPUPS, g_lang)] = 0;
     ui(app, SET_M_POPUPS, b);
-    n = set_tick(app, SET_T_VOLBAR, !file_exists(CPL_VOLBAR_OFF), b, sizeof b);
-    b[cpl_set_put(b, n, sizeof b, CPL_S_VOLBAR, g_lang)] = 0;
+    int fits = volbar_fits();
+    n = set_tick(app, SET_T_VOLBAR, fits && !file_exists(CPL_VOLBAR_OFF), b, sizeof b);
+    n = cpl_set_put(b, n, sizeof b, CPL_S_VOLBAR, g_lang);
+    if (!fits) {
+        n = put_cap(b, n, sizeof b, " (");
+        n = cpl_set_put(b, n, sizeof b, CPL_S_NO_HMI, g_lang);
+        n = put_cap(b, n, sizeof b, ")");
+    }
+    b[n] = 0;
     ui(app, SET_M_VOLBAR, b);
     n = tr_append(b, 0, sizeof b, CPL_MSG_DARK_ROW);
     b[tr_append(b, n, sizeof b, kDarkText[g_dark_mode])] = 0;
@@ -6540,8 +6548,15 @@ static int popups_set(int on) {
     clog(on ? "CIC messages over CarPlay on" : "CIC messages over CarPlay off");
     return 1;
 }
+/* The volume bar reads HmiMain's objects at the usual places: only in a HmiMain we know, and not in one with a layout of its
+ * own (B0909-500-0920E). */
+static int volbar_fits() {
+    const IbaProfile* pr = iba_profile_select();
+    return pr && !pr->layout;
+}
 /* Volume bar: volbar.off removed or made, and followed at once. 1 ok, 0 it stays as it is. */
 static int volbar_set(int on) {
+    if (on && !volbar_fits()) return 0;
     if (on) unlink(CPL_VOLBAR_OFF); else touch(CPL_VOLBAR_OFF, 1);
     if (file_exists(CPL_VOLBAR_OFF) == on) return 0;
     clog(on ? "volume bar on" : "volume bar off");
@@ -6573,7 +6588,7 @@ static int set_action(void* app, int i) {
         return 0;
     }
     if (i == 5) {                 /* Volume bar */
-        g_set_failed = !volbar_set(file_exists(CPL_VOLBAR_OFF));
+        g_set_failed = !volbar_set(!volbar_fits() || file_exists(CPL_VOLBAR_OFF));
         if (g_set_failed) clog("settings: volbar.off NOT written");
         set_show(app);
         return 0;
@@ -6900,7 +6915,10 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     meta_hmi_bind();
     /* without popups.on nothing of HmiMain's is patched */
     if (!g_fs.looked && file_exists(CPL_POPUPS_ON)) fs_lookup();
-    if (!file_exists(CPL_VOLBAR_OFF)) volbar_start(&clog);
+    if (!file_exists(CPL_VOLBAR_OFF)) {
+        if (volbar_fits()) volbar_start(&clog);
+        else clog("volume bar: not in this HmiMain");
+    }
 #else
     if (!g_iba_marshal_ok) iba_capture_pu();
 #endif

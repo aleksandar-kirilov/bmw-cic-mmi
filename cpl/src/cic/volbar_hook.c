@@ -39,7 +39,7 @@
 #define AT_FN 28
 #define AT_VALID 100
 #define PROXY_LINK 52
-#define PROXY_STATE 88              /* 2 = connected */
+#define PROXY_STATE 88              /* 0 = not connected; connected is 2 on B1107-501-1123S, 1 on B1003-500-0947B */
 #define TABLE_COUNT 116             /* the connection table's object: how many, and where (8 bytes each, id first) */
 #define TABLE_ENTRIES 132
 #define MUTE_ID 0x08                /* listed next to the source while muted */
@@ -135,31 +135,32 @@ static void table_in(uintptr_t self)
         show(muted ? 0 : g_volume);
 }
 
-/* 1: the volume's proxy is connected; 0: not; -1: the object is not what it was. */
-static int connected(void)
+/* The volume's proxy: its state, 0 if it is not connected; -1: the object is not what it was. */
+static int proxy_state(void)
 {
     uintptr_t o = H[K_VOLUME].object, p;
     if (!o || word(o) != H[K_VOLUME].vptr || !readable(p = word(o + AT_PROXY)))
         return -1;
-    return word(p + PROXY_STATE) == 2 && word(p + PROXY_LINK);
+    return word(p + PROXY_LINK) ? (int)(word(p + PROXY_STATE) & 0xff) : 0;
 }
 
 static void ask_if_due(void)
 {
     static unsigned last_call, last_ask;
-    static int want;
+    static int want, asked_in;      /* asked_in: the state it was asked in. HmiMain's function may refuse in 1: again in 2 */
     unsigned t = now_ms();
-    int c = connected(), go = 0;
+    int c = proxy_state(), go = 0;
     pthread_mutex_lock(&g_in);
-    if (!g_asked || c != 1 || t - last_call > SILENT_MS || (!g_seen && t - last_ask > NO_ANSWER_MS))
+    if (!g_asked || c <= 0 || c != asked_in || t - last_call > SILENT_MS || (!g_seen && t - last_ask > NO_ANSWER_MS))
         want = 1;
     last_call = t;
     if (want && t - last_ask >= (g_asked ? ASK_GAP_MS : EARLY_GAP_MS)) {
         last_ask = t;
-        go = c == 1;
+        go = c > 0;
     }
     if (go) {
         want = 0;
+        asked_in = c;
         g_ask_ms = t;               /* before: what comes now is the answer, not the knob */
         g_asked = 1;
     }
@@ -422,7 +423,7 @@ static void run_once(void)
     for (i = 0; i < 1200 && !g_asked && !wait_ms(100); ++i) {}
     find_app();
     if (!S->app_at)
-        say("no application manager: not shown over any video");
+        say("no application manager, so no telling a camera or PDC: nothing shown");
     say(g_asked ? "on" : "the volume's proxy is not connected yet");
     wait_ms(WATCH_MS);
     unlink(CPL_VOLBAR_MARK);
