@@ -198,9 +198,9 @@ PDC. Muted, it shows a crossed loudspeaker. On by default; to turn it off, untic
 installing.
 
 `libcicplay.so` is told of each change by HmiMain; it is loaded at the CIC's start for this also with Auto-open off. The
-picture is drawn by a small program of its own, `volbar`, on a hardware layer nobody uses. Over CarPlay it is light, or dark
-while [Dark mode](#dark-mode) has CarPlay dark. If the CIC does not get through its start twice in a row with it, the setting
-is switched off.
+picture is drawn by a small program of its own, `volbar`, on a hardware layer nobody uses. Over CarPlay it is dark
+while [Dark mode](#dark-mode) has CarPlay dark, otherwise light: also with **Never**, when the iPhone's own look is not
+known. If the CIC does not get through its start twice in a row with it, the setting is switched off.
 
 ## Languages
 

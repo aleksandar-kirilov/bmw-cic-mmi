@@ -76,7 +76,6 @@
 #include "audio_dra300.h"
 #include "usb_iphone.h"
 #include "video.h"
-#include "volbar.h"
 #include "rgb_mailbox.h"
 #include "usb_qnx.h"
 #include "usb_rtl8821cu_qnx.h"
@@ -1610,7 +1609,6 @@ void cicplay_night(int night)
     g_night = night;
     wake_worker();
 }
-int cicplay_is_dark(void) { return g_night == 1; }
 
 /* ---------------- input queue (plugin -> phone) ---------------- */
 struct input_event {

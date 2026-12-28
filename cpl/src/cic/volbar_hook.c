@@ -84,7 +84,7 @@ static uintptr_t word(uintptr_t a) { return *(volatile uintptr_t *)a; }
 static void show(int level)
 {
     S->level = level;
-    S->dark = cicplay_is_dark();
+    S->dark = cpl_hmi_dark();
     ++S->shows;
     sem_post(&S->sem);
 }

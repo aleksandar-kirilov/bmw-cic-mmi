@@ -4168,6 +4168,8 @@ static void dark_decide() {
     if (v < 0 || v == g_dark) return;
     g_dark = v; cicplay_night(v); clog_val("dark mode: CarPlay dark", v);
 }
+/* For the volume bar (volbar.h). -1, as with never: nobody knows the phone's own look, so the light one. */
+extern "C" int cpl_hmi_dark(void) { return g_dark == 1; }
 static void dark_take(int k, char* sig) {
     DarkSignal& s = g_dark_s[k];
     int raw = ((int (*)(void*))g_dc[3].at)(sig) ? *(int*)(sig + s.value_at) : -1;

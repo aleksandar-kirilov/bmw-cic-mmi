@@ -23,7 +23,7 @@ struct volbar_shared {
 void volbar_start(int (*log)(const char *line));
 void volbar_stop(void);
 
-/* cicplay.c: 1 while the phone is told that it is night. */
-int cicplay_is_dark(void);
+/* cpl_hmi.cpp (Dark mode): 1 when CarPlay was told to be dark, 0 when light or not known. */
+int cpl_hmi_dark(void);
 
 #endif
