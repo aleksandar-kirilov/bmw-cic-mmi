@@ -79,7 +79,7 @@ static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed
 {
     int x, y, w, h = look_h(k), r = k == LOOK_IDRIVE ? 6 * 8 : 23 * 8, waves = !v ? 0 : 1 + (v * 3 > top) + (v * 3 > top * 2);
     u32 back = k == LOOK_IDRIVE ? 0x141312u : k == LOOK_DARK ? 0x2c2c2eu : 0xfafafcu;
-    u32 ink = k == LOOK_IDRIVE ? 0xd6ba8cu : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
+    u32 ink = k == LOOK_IDRIVE ? 0xf5e6a0u : k == LOOK_DARK ? 0xffffffu : 0x1c1c1eu;
     for (y = 0; y < BAR_H; ++y) for (x = 0; x < BAR_W; ++x) pic[y][x] = CLEAR;
     if (v > top) v = top;
     /* the outer edge is hard: a pixel is either the bar's or the screen's */
@@ -94,7 +94,7 @@ static void look_paint(enum look k, int v, int top) /* v 0..top; 0 = the crossed
         fill(67 * 8, 19 * 8, 310 * 8, 15 * 8, 0, 0x121110u);
         w = 306 * v / top;
         for (y = 0; y < 13; ++y)
-            for (x = 0; x < w; ++x) pic[20 + y][69 + x] = y < 6 ? mix(0xccbaa0u, 0x9e8660u, y, 6) : mix(0x9e8660u, 0x78623eu, y - 6, 6);
+            for (x = 0; x < w; ++x) pic[20 + y][69 + x] = y < 6 ? mix(0xf5e6a0u, 0xe6d48cu, y, 6) : mix(0xe6d48cu, 0xcdb970u, y - 6, 6);
     } else {
         fill(66 * 8, 19 * 8, 310 * 8, 8 * 8, 32, k == LOOK_DARK ? 0x636366u : 0xd1d1d6u);
         w = 310 * 8 * v / top;
