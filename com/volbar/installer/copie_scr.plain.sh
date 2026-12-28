@@ -138,7 +138,9 @@ if [ -n "$PHONE" ] && [ -f "$C" ]; then
     echo "READING CARPLAY'S LOG"
     "$D/volbar" -p "$C" "$PHONE" </dev/null >/dev/null 2>&1 &
     P=$!
-    for N in ${PHONE_WAIT:-1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25}; do
+    N=0
+    while [ $N -lt ${PHONE_WAIT:-75} ]; do
+        N=$((N + 1))
         kill -0 $P 2>/dev/null || break
         sleep 1
     done

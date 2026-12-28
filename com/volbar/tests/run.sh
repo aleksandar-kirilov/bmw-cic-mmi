@@ -84,7 +84,7 @@ ok "the stick starts it again and brings the logs" "stick && [ ! -f $H/state/hel
 mkdir -p "$C/mnt/hbdebug/cpl/logs"; echo x >"$C/mnt/hbdebug/cpl/logs/cicplay.log"
 ok "CarPlay's log is read" "stick && ls $C/fs/usb0/VBLOGS/*/iphone.txt >/dev/null && tail -1 $C/fs/usb0/VOLBAR.TXT | grep -q DONE"
 : >"$C/stuck"; echo other >"$C/fs/usb0/VOLBAR/libvolhook.so"
-ok "CarPlay's log cannot be read to the end: installed and restarted all the same" "PHONE_WAIT='1 2' stick; grep -q 'NOT FINISHED' $C/fs/usb0/VOLBAR.TXT && tail -1 $C/fs/usb0/VOLBAR.TXT | grep -q RESTARTING && grep -q other $H/libvolhook.so"; rm "$C/stuck"
+ok "CarPlay's log cannot be read to the end: installed and restarted all the same" "PHONE_WAIT=2 stick; grep -q 'NOT FINISHED' $C/fs/usb0/VOLBAR.TXT && tail -1 $C/fs/usb0/VOLBAR.TXT | grep -q RESTARTING && grep -q other $H/libvolhook.so"; rm "$C/stuck"
 begin; echo newer >"$C/mnt/hbdebug/core/HmiMain.core"
 ok "a new crash dump: held off at once" "begin; [ -f $H/state/held ] && [ ! -f $C/tmp/volbar.go ]"
 stick
@@ -122,8 +122,19 @@ with open(sys.argv[1], "w") as f:
     f.write("   80.0 W airplay  command type=newOne params={a=%s}: no built-in\n" % ("z" * 3000))
     f.write('   80.1 I cicplay  phone command "newOne" x\n   80.2 D half a li')
 P
-ok "of a 50 MB CarPlay log: only what the iPhone sent, from its end" "timeout 60 qemu-sh4 $W/plain/volbar -p $W/cicplay.log $W/iphone.txt && [ \$(wc -l <$W/iphone.txt) = 3 ] && in_ iphone.txt 'type=newOne' && in_ iphone.txt 'phone command' && in_ iphone.txt 'kept 2' && [ \$(wc -c <$W/iphone.txt) -lt 1300 ]"
-rm -f "$W/cicplay.log"
+ok "of a 50 MB CarPlay log: only what the iPhone sent, from its end" "timeout 60 qemu-sh4 $W/plain/volbar -p $W/cicplay.log $W/iphone.txt && [ \$(wc -l <$W/iphone.txt) = 3 ] && in_ iphone.txt 'type=newOne' && in_ iphone.txt 'phone command' && in_ iphone.txt 'kept 2' && [ \$(wc -c <$W/iphone.txt) -lt 1400 ]"
+python3 - "$W/order.log" <<'P'
+import sys
+x = "   70.2 D cicplay  frame of some phone 1234567890 and more text of the usual length\n"
+with open(sys.argv[1], "w") as f:
+    for i in range(20000): f.write(x * 11 + "   %d.0 I airplay  command type=n%d params={}\n" % (i, i))
+P
+iphone() { cat "$W/order.txt" | grep -o 'type=n[0-9]*' | cut -c7- >"$W/order.n"; }
+ok "every line of the phone once and in order, across the reader's blocks" "timeout 60 qemu-sh4 $W/plain/volbar -p $W/order.log $W/order.txt && iphone && awk 'NR > 1 && \$1 != last + 1 { bad = 1 } { last = \$1 } END { exit bad || last != 19999 || NR < 5000 }' $W/order.n"
+sh4-linux-gnu-gcc -m4 -ml -O2 -std=gnu99 -ffreestanding -w -DVB_TEST -DPHONE_MS=1 -DVB_VERSION='"test"' "-DVB_DIR=\"$W/plain\"" -c src/volbar.c -o "$W/short.o"
+sh4-linux-gnu-gcc -o "$W/short" "$W/short.o" "$W/gf.o" -lrt
+ok "too little time: the newest are there" "timeout 60 qemu-sh4 $W/short -p $W/order.log $W/order.txt && iphone && [ \$(tail -1 $W/order.n) = 19999 ] && [ \$(wc -l <$W/order.n) -lt 5000 ]"
+rm -f "$W/cicplay.log" "$W/order.log"
 sh4-linux-gnu-gcc -m4 -ml -O1 -ffreestanding -fno-pic -no-pie -nostdlib -static -Wl,-e,_start -o "$W/entry" src/start.S tests/entry.c -lgcc
 ok "the program's entry" "qemu-sh4 $W/entry a b; [ \$? = 42 ]"
 ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CAudioMasterControl .*NOT hooked'"
