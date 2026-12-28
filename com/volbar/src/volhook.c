@@ -5,7 +5,8 @@
  * shared memory and wakes the bar. Nothing is polled.
  *
  * No addresses of a build in here: the classes are found by name in HmiMain's own symbol table, and an entry is only
- * replaced when the class has the same base as CPxyVehicle::CDippedBeam (entries 5 and 15 are the base's own).
+ * replaced when the class has the same base as CPxyVehicle::CDippedBeam (entries 5 and 15 are the base's own). That one is
+ * only read: CarPlay's "Dark mode" (from 2026.12.19 on) needs its entry 8, and CDayNight_ChangeOver's, as HmiMain made them.
  *
  * HmiMain does not ask the car for the volume (seen on a CIC: no message until asked, then each step within a few ms). So
  * its object is looked for once and asked to report changes (entry 15, HmiMain's own function), on the HMI thread: hook()
@@ -34,11 +35,6 @@
 #define TABLE_COUNT 116                        /* the connection table's object: how many, and where */
 #define TABLE_ENTRIES 132
 #define DONORS 4
-#define LIGHTS 3
-#define LIGHT_MARK VB_DIR "/state/light.run"   /* as ASK_MARK, for the car's lights */
-#ifndef LIGHT_WAIT_S
-#define LIGHT_WAIT_S 10                        /* do their values come unasked? */
-#endif
 #define LOG_MAX 1000000                        /* hook.log starts anew */
 
 int devctl(int, int, void *, u32, int *);
@@ -55,8 +51,6 @@ static int lg = -1, volume = -1;
 static volatile int may_ask, asked;            /* set by our thread; set once it worked */
 static volatile u32 last_call, last_ask;
 static volatile int want;
-static int light[LIGHTS], nlight;              /* the car's lights, for the log: is one of them day and night? */
-static volatile int light_may, light_asked[LIGHTS], light_rc[LIGHTS];
 
 /* ---------- on HmiMain's thread: no files, no waiting ---------- */
 
@@ -111,22 +105,10 @@ static int connected(int id)                   /* the object's proxy; -1: the ob
 
 static int ask(int id) { return ((notify_fn)((u32 *)(H[id].vptr - 8))[E_NOTIFY])((void *)H[id].object); }
 
-static void ask_a_light(void)                  /* one at a time; those that came unasked are left alone */
-{
-    int i;
-    for (i = 0; i < nlight; ++i) {
-        if (light_asked[i] || connected(light[i]) != 1 || !take_lock()) continue;
-        light_asked[i] = 1;
-        busy = 0;
-        light_rc[i] = ask(light[i]);
-        return;
-    }
-}
-
 static void ask_if_due(void)
 {
     u32 t = now_ms();
-    int c = connected(volume), i;
+    int c = connected(volume);
     if (t - last_call > SILENT_MS || c != 1) want = 1;
     last_call = t;
     if (asked && !H[volume].seen && t - last_ask > NO_ANSWER_MS) want = 1;
@@ -138,7 +120,6 @@ static void ask_if_due(void)
     if (c != 1) return;
     S->ask_ms = t;                             /* before: what comes now is the answer, not the knob */
     S->ask_rc = ask(volume);
-    for (i = 0; i < nlight; ++i) if (light_asked[i] == 1) light_asked[i] = 0; /* they were silent as well */
     asked = 1;
     ++S->asks;
     post(S->sem);
@@ -161,7 +142,6 @@ static int hook(void *self, void *message)
     rc = H[id].orig(self, message);
     if (id < ndonor0 && m) { ++H[id].seen; note(id, (u32)self, &e); }
     if (may_ask) ask_if_due();
-    if (light_may) ask_a_light();
     return rc;
 }
 
@@ -233,7 +213,6 @@ static int add(u32 *vt, u32 bytes, const char *name, int donor)
     return 1;
 }
 
-#define FIRST_LIGHT 7
 static void find_classes(void)
 {
     static const struct { const char *symbol, *name; } wanted[] = {
@@ -244,11 +223,7 @@ static void find_classes(void)
         {"_ZTVN15CPxyAudioMaster19CAudioMasterControlE", "CAudioMasterControl"},
         {"_ZTVN15CPxyAudioMaster30CAudioMasterComfortMuteControlE", "CAudioMasterComfortMuteControl"},
         {"_ZTVN17CPxyCECenterStack20CAudioVolumeButtonCSE", "CAudioVolumeButtonCS"},
-        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"},
-        /* only for the log: the car's lights (FIRST_LIGHT) */
-        {"_ZTVN11CPxyVehicle11CDippedBeamE", "CDippedBeam"},
-        {"_ZTVN11CPxyVehicle7CDimmerE", "CDimmer"},
-        {"_ZTVN11CPxyVehicle13CLCDLuminanceE", VB_LCD}};
+        {"_ZTVN22CPxyControlElementsMFL18CAudioVolumeButtonE", "CAudioVolumeButtonMFL"}};
     static const char *const donor[DONORS] = {
         "_ZTVN11CPxyVehicle9CCarSpeedE", "_ZTVN11CPxyVehicle10CCarSpeed2E",
         "_ZTVN11CPxyVehicle13CEngineStatusE", "_ZTVN11CPxyVehicle8CMileageE"};
@@ -262,7 +237,6 @@ static void find_classes(void)
                 S->names[v][put_s(S->names[v], 0, wanted[k].name)] = 0;
                 if (k == 0) volume = v;
                 if (k == 2) table = v;
-                if (k >= FIRST_LIGHT) light[nlight++] = v;
             }
             break;
         }
@@ -400,40 +374,6 @@ static void see_it_asked(void)
     say("asking is over");
 }
 
-static void see_the_lights(void)               /* last of all, and only for the log */
-{
-    static const char *const about[] = {"Light", "Lamp", "Beam", "Dim", "Lumin", "Night", "Brightness"};
-    char b[200];
-    u32 i, k, n;
-    int j, due = 0;
-    for (i = 1; i < nsyms; ++i) {
-        const char *s = strings + syms[i].name;
-        if (!syms[i].section || !has(s, "_ZTVN") || !has(s, "CPxy")) continue;
-        for (k = 0; k < sizeof about / sizeof about[0] && !has(s, about[k]); ++k) ;
-        if (k == sizeof about / sizeof about[0]) continue;
-        for (n = put_s(b, 0, "about light: "); *s && n < 190; ++s) b[n++] = *s;
-        line(b, n);
-    }
-    if (!asked) return;                        /* asking works for the volume: only then for these */
-    usleep(LIGHT_WAIT_S * 1000000);
-    for (j = 0; j < nlight; ++j) {
-        light_asked[j] = 2;                    /* comes unasked, or has no object: never asked */
-        n = put_s(b, 0, S->names[light[j]]); n = put_s(b, n, " came unasked: "); line(b, put_u(b, n, H[light[j]].seen));
-        if (H[light[j]].seen) continue;
-        search(A_OBJECT, light[j]);
-        if (H[light[j]].object) { light_asked[j] = 0; ++due; }
-    }
-    if (!due || !mark(LIGHT_MARK)) return;
-    light_may = 1;
-    usleep(ASK_WATCH_S * 1000000);
-    for (j = 0; j < nlight; ++j) {
-        if (light_asked[j] == 2) continue;
-        n = put_s(b, 0, S->names[light[j]]); n = put_s(b, n, light_asked[j] ? " asked, answer " : " not asked yet, ");
-        n = put_i(b, n, light_rc[j]); n = put_s(b, n, " came since: "); line(b, put_u(b, n, H[light[j]].seen));
-    }
-    unlink(LIGHT_MARK);
-}
-
 __attribute__((visibility("default"))) void volhook_run(void)
 {
     void *self = dlopen(0, NOW), *libc = dlopen(VB_LIBC, NOW);
@@ -466,7 +406,6 @@ __attribute__((visibility("default"))) void volhook_run(void)
     see_it_asked();
     if (ref && !S->app_at) search(A_APP, 0);
     if (!S->app_at) say("no application manager: the bar stays away from any video");
-    see_the_lights();
     say("start done");
 out:
     if (lg >= 0) { fsync(lg); close(lg); lg = -1; }

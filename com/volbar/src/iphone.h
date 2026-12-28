@@ -30,7 +30,7 @@ static int iphone_lines(const char *from, const char *to)
     if (f < 0) return 1;
     size = end = lseek(f, 0, 2);
     first = size > PHONE_LAST ? size - PHONE_LAST : 0;
-    while (end > first && now_ms() - t < PHONE_MS) {
+    while (end > first && (end == size || now_ms() - t < PHONE_MS)) { /* the newest block in any case */
         long start = end - first > PHONE_BLOCK ? end - PHONE_BLOCK : first;
         int n = 0, got, stop, i;
         lseek(f, start, 0);

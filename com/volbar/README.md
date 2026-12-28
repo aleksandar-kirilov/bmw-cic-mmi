@@ -5,8 +5,8 @@ but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
-vb4 showed mute, vb6 the earlier start. The dark look over CarPlay, the record of the car's lights and vb7's bar at the ends
-of the scale are only tested here.
+vb4 showed mute, vb6 the earlier start, vb7 the bar at the ends of the scale. The dark look over CarPlay is only tested here,
+and the bar next to a CarPlay from 2026.12.19 on is not tested at all.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -23,14 +23,14 @@ camera: 11 to 13, as in CarPlay's camera guard. The hook finds the manager by it
 found, the bar stays away from any video.
 
 The hook replaces entry 8 (incoming message) in the vtables of a few of HmiMain's classes. It finds them by name, and only
-takes those with the same base as `CPxyVehicle::CDippedBeam`. CarPlay does not hook these. HmiMain's own function always runs
+takes those with the same base as `CPxyVehicle::CDippedBeam`. It takes none that CarPlay hooks. HmiMain's own function always runs
 first.
 
 Seen on that CIC:
 
 - HmiMain does not ask the car for the volume. The hook asks `CVolumeActual` to report changes, and again after a silence
   (the car may have slept). Then each step comes at once: one byte, 0 to 60, to three objects of the class.
-- Turned on at 0 or at 60, the car sends the same value again. The bar shows it then (from vb7 on, not yet seen in a car).
+- Turned on at 0 or at 60, the car sends the same value again. The bar shows it then (from vb7 on).
 - Pushing the volume knob sends nothing there, but HmiMain's connection table then lists connection 0x08 next to the source,
   until the mute ends: 9 times in one drive, for 0.7 to 5.6 s, with the radio and with CarPlay, and never at a change of the
   source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.
@@ -38,13 +38,21 @@ Seen on that CIC:
 
 ## Light or dark CarPlay
 
-CarPlay 2026.12.16 can tell the iPhone day or night (`setNightMode`), but never does, and knows no message from the iPhone
-about its look. So the bar is light there unless `carplay.dark` is set. To find a value of the car that means night, vb6 only
-records `CDippedBeam`, `CDimmer` and `CLCDLuminance` in `bar.log`. Those that do not come unasked within 10 s are asked for
-once, as the volume is, with a mark of their own (`state/light.run`): two bad ends, and they are not asked any more. The
-stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`): `volbar -p` picks
-them out, after everything is installed. vb5 did that with `grep`, before installing, and on a CIC it was not through when
-the stick was pulled, so vb5 was never installed.
+The bar is always light over CarPlay (`carplay.dark` makes it dark, by hand). The iPhone does not say when its look changes: in a
+drive's log with several changes, 2026.12.16 heard nothing from it about that.
+
+From 2026.12.19 on CarPlay has a "Dark mode" page and tells the iPhone. The way there: `dark_decide()` in `cpl_hmi.cpp` →
+`cicplay_night(1 dark / 0 light)` in `cicplay.c` → `airplay_set_night_mode()` → `setNightMode`. What this means here:
+
+- `dark_install()` only starts if entry 8 of `CPxyVehicle::CDippedBeam` and `CDayNight_ChangeOver` is still HmiMain's. vb5 to
+  vb10 hooked the first one, for the log. From vb11 on the hook leaves both alone; keep it so.
+- The value stays in a variable of libcicplay. For the bar to follow it, CarPlay has to show it to others, as it does the video
+  route with `/dev/shmem/cpl.route`. `screen()` in `volbar.c` is the one place that would read it.
+- "Never" says nothing of the iPhone's own look, so there the bar stays light.
+- On 2026-12-28 `kDarkBuilds` had no entry for B1107-501-1123S (F30), where only "Never" and "Always" work so far.
+
+The stick also brings the lines of CarPlay's log, if it is on, that show what the iPhone sent (`iphone.txt`): `volbar -p` picks
+them out, after everything is installed.
 
 ## At a start
 

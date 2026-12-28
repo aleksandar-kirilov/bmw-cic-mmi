@@ -19,7 +19,7 @@ car() {
     mkdir -p "$d/logs" "$d/state" "$d/shots"
     for f; do echo "${f#*=}" >"$d/${f%%=*}"; done
     local F=(-m4 -ml -O2 -std=gnu99 -fno-strict-aliasing -ffreestanding -DVB_TEST -DVB_VERSION=\"test\" "-DVB_DIR=\"$d\""
-        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DVB_READY=\"$d/ready\"" "-DCARPLAY_ON=\"$d/route\"" -DASK_WATCH_S=2 -DLIGHT_WAIT_S=2)
+        "-DVB_SHM=\"/vbtest.$$.$n\"" "-DVB_READY=\"$d/ready\"" "-DCARPLAY_ON=\"$d/route\"" -DASK_WATCH_S=2)
     sh4-linux-gnu-gcc "${F[@]}" -fPIC -shared -o "$d/hook.so" src/volhook.c
     sh4-linux-gnu-gcc "${F[@]}" -c src/volbar.c -o "$d/vb.o"
     sh4-linux-gnu-gcc -o "$d/volbar" "$d/vb.o" "$W/gf.o" -lrt
@@ -37,7 +37,7 @@ car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=2
 car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
 car camera 7 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
 car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
-car mute 4 "" & car ends 12 "" "learned.txt=CVolumeActual 2 1" & car lights 11 "" & car nolights 11 "" "state/light.run=2" & car sleep 5 "" &
+car mute 4 "" & car ends 12 "" "learned.txt=CVolumeActual 2 1" & car lights 11 "" & car sleep 5 "" &
 car film 6 "3000 video" & car reverse 8 "3000 video" & car cpcamera 7 "3000 video" "route=1" & car unknown 9 "3000 video" &
 
 scripts() {
@@ -108,7 +108,7 @@ scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
 sr=0; wait $SP || sr=1
 wait
 
-for n in plain ask flood noask light dark camera small steal demo again nokey mute ends sleep lights nolights once early film reverse cpcamera unknown; do
+for n in plain ask flood noask light dark camera small steal demo again nokey mute ends sleep lights once early film reverse cpcamera unknown; do
     ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
@@ -150,8 +150,7 @@ ok "not asked again after two bad ends" "in_ noask/hmi.txt 'notified 0' && in_ n
 ok "500 messages at once: the last volume is right" "grep 'volume ' $W/flood/logs/bar.log | tail -1 | grep -q \" \$(sed -n 's/.*last volume //p' $W/flood/hmi.txt) of\""
 ok "CarPlay, light" "in_ light/logs/bar.log 'screen: CarPlay' && ls $W/light/shots | grep -q _18"
 ok "CarPlay, dark" "in_ dark/logs/bar.log 'screen: CarPlay' && ! cmp -s $W/dark/shots/003_18.ppm $W/light/shots/003_18.ppm"
-ok "the car's lights: listed when they come, asked only if they do not, on HmiMain's thread, the bar works as before" "in_ lights/hmi.txt 'beam asked 1' && in_ lights/hmi.txt 'wrong thread 0' && in_ lights/logs/hook.log 'CDippedBeam asked, answer 1' && ! in_ lights/logs/hook.log 'CDimmer asked' && in_ lights/logs/hook.log 'about light: _ZTVN11CPxyVehicle7CDimmerE' && in_ lights/logs/bar.log 'message CDimmer .* len 1: 40' && in_ lights/logs/bar.log 'message CDippedBeam .* len 1: 01' && in_ lights/logs/bar.log shown && [ ! -f $W/lights/state/light.run ]"
-ok "the lights are not asked again after two bad ends, the volume is" "in_ nolights/hmi.txt 'beam asked 0' && in_ nolights/hmi.txt 'notified 1' && in_ nolights/logs/bar.log shown"
+ok "the car's lights are left to CarPlay's Dark mode: entry 8 as HmiMain made it, not asked, the bar works" "in_ lights/hmi.txt 'beam asked 0 entry untouched' && ! grep -qE 'CDippedBeam|CDimmer|CLCDLuminance|DayNight' $W/lights/logs/hook.log $W/lights/logs/bar.log && in_ lights/logs/hook.log 'donor .*CCarSpeed' && in_ lights/logs/bar.log shown"
 ok "a film: shown, at the bottom" "in_ film/logs/bar.log 'screen: video, application 4' && in_ film/logs/bar.log shown && ls $W/film/shots | grep -q _404"
 ok "a video window: shown" "in_ small/logs/bar.log 'screen: video' && in_ small/logs/bar.log shown"
 ok "camera: never shown" "in_ camera/logs/bar.log 'camera or PDC, application 11' && ! in_ camera/logs/bar.log shown"

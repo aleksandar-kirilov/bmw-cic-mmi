@@ -93,13 +93,14 @@ int main(int argc, char **argv)
     Base *vol = made<CPxyAudioMaster::CVolumeActual>(8192, p, 0x412), *gen = made<CPxyAudioMaster::CAMGenVolume>(8704, p, 0x413);
     Base *speed = made<CPxyVehicle::CCarSpeed>(12288, p, 0x221); new (heap + 16384) CPxyAudioMaster::CAudioMasterControl;
     Base *tab = made<CPxyConnectionMaster::CHighSyncConnectionTableExt>(20480, p, 0x500);
-    // the car's lights: the dimmer comes unasked, the beam only when asked, the third has no object
+    // the car's lights are CarPlay's: their entry 8 stays HmiMain's, and nobody here asks for them
     Base *beam = 0, *dimmer = 0;
     if (s == 11) { beam = made<CPxyVehicle::CDippedBeam>(24576, p, 0x301); dimmer = made<CPxyVehicle::CDimmer>(28672, p, 0x302); }
     // as a CIC told it: CarPlay (80), radio (01), CarPlay with 84 on top, muted from 100 to 130
     static struct { int at, n; Entry e[2]; } told[] = {{30, 1, {{0x80, 0, 0}}}, {60, 0, {}}, {62, 1, {{1, 0, 0}}}, {68, 0, {}}, {70, 1, {{0x80, 0, 0}}},
         {73, 2, {{0x80, 0, 0}, {0x84, 0, 0}}}, {78, 1, {{0x80, 0, 0}}}, {100, 2, {{0x80, 0, 0}, {8, 0, 0}}}, {102, 2, {{0x80, 0, 1}, {8, 0, 0}}},
         {130, 1, {{0x80, 0, 1}}}, {133, 1, {{0x80, 0, 0}}}};
+    unsigned *beam_vt = (unsigned *)dlsym(dlopen(0, RTLD_NOW), "_ZTVN11CPxyVehicle11CDippedBeamE"), beam_in = beam_vt[8];
     if (s != 10) pthread_create(&t, 0, load, argv[1]);
     unsigned char d[4]; Msg m; memset(&m, 0, sizeof m); m.op = 12; m.block = 0x22; m.data = (unsigned)d;
     // 20 s of life: the car's speed all the time, the knob in between
@@ -114,7 +115,7 @@ int main(int argc, char **argv)
         }
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
         if (dimmer && i % 20 == 5) { d[0] = i < 100 ? 0xfe : 0x40; m.fn = 0x302; m.len = 1; if (dimmer->in(&m) != 7) ++bad; ++sent; }
-        if (beam_asked && i % 20 == 6) { d[0] = i / 20 & 1; m.fn = 0x301; m.len = 1; if (beam->in(&m) != 7) ++bad; ++sent; }
+        if (beam && i % 20 == 6) { d[0] = i / 20 & 1; m.fn = 0x301; m.len = 1; if (beam->in(&m) != 7) ++bad; ++sent; }
         // to 0; turned on there when the bar is gone again; up to 5; the same value once more there: not the knob
         if (s == 12) { static const signed char knob[] = {2, 1, 0, 0, 0, 5, 5}; static const unsigned char when[] = {60, 61, 62, 110, 111, 150, 195};
             for (unsigned k = 0; k < sizeof when; ++k) if (when[k] == i) { v = knob[k]; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent; } }
@@ -127,7 +128,7 @@ int main(int argc, char **argv)
         if (s == 3 && i == 100) { for (int k = 0; k < 500; ++k) { d[0] = 1; d[1] = k & 63; m.fn = 0x412; m.len = 2; vol->in(&m); ++sent; } v = 51; }
     }
     pthread_join(t, 0);
-    printf("beam asked %d\n", beam_asked);
+    printf("beam asked %d entry %s\n", beam_asked, beam_vt[8] == beam_in ? "untouched" : "CHANGED");
     printf("sent %d handled %d wrong results %d notified %d marked %d wrong thread %d last volume %d\n", sent, handled, bad, notified, marked, wrong_thread, v);
     return sent != handled || bad || wrong_thread;
 }
