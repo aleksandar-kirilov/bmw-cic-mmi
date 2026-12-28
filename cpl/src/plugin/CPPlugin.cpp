@@ -1236,7 +1236,7 @@ static void* ao_thread(void*) {
         early_usb_seen();
         /* Not only once io-usb is up: loading takes about 2 s while the CIC starts, and is done by then. Its loop waits
            for io-usb. */
-        if (!crash && (!off || sh_file_exists(CPL_VOLBAR_ON)) && !lib_failed) {   /* the volume bar is in libcicplay */
+        if (!crash && (!off || !sh_file_exists(CPL_VOLBAR_OFF)) && !lib_failed) {   /* the volume bar is in libcicplay */
             if (load_hmi(0)) { sh_clog("libcicplay loaded"); break; }
             lib_failed = 1;
             sh_clog("auto-open: libcicplay not usable");

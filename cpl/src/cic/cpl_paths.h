@@ -295,10 +295,10 @@
  * 410 is put in TUI full screen meanwhile (cpl_hmi.cpp, fs_request). Read when CarPlay is shown. */
 #define CPL_POPUPS_ON CPL_DIR "/popups.on"
 
-/* Switch: with volbar.on (Volume bar on the Settings page) the volume is shown for 3 s after each change (volbar_hook.c).
+/* The volume is shown for 3 s after each change (volbar_hook.c). Switch: volbar.off (Volume bar on the Settings page) = not.
  * CPL_VOLBAR_MARK is only there while that starts: found at two starts in a row, it is switched off. */
 #define CPL_VOLBAR CPL_DIR "/volbar"
-#define CPL_VOLBAR_ON CPL_DIR "/volbar.on"
+#define CPL_VOLBAR_OFF CPL_DIR "/volbar.off"
 #define CPL_VOLBAR_MARK CPL_DIR "/volbar.run"
 
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered

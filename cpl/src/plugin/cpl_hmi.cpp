@@ -6432,7 +6432,7 @@ static int ao_set(int on) {
 }
 /* ---------------- Settings button and its page (CPPlugin.xml 520..527, 550..561, 566, 567, 600..607) ---------------- */
 /* Main page: Settings (action 520) opens page 600 with its actionEvent (triggerEvent, as page 410 is): Logging (521)
- * Auto-open (522), CIC messages (526, popups.on) and Volume bar (527, volbar.on), one press on or off, Dark mode (525, "Dark mode: <choice>"), which opens the "Dark mode" page,
+ * Auto-open (522), CIC messages (526, popups.on) and Volume bar (527, volbar.off), one press on or off, Dark mode (525, "Dark mode: <choice>"), which opens the "Dark mode" page,
  * and a note that is only there when a change could not be saved. The rows switched by a press are
  * BMW's checkboxes: model is a raBoolModel, the tick, textModel the text. HmiMain does not move the tick on a press, it
  * only shows the model, so the tick is what this code last sent: how the setting really is. The page's title is its
@@ -6475,7 +6475,7 @@ static void set_send(void* app) {
     n = set_tick(app, SET_T_POPUPS, file_exists(CPL_POPUPS_ON), b, sizeof b);
     b[cpl_set_put(b, n, sizeof b, CPL_S_POPUPS, g_lang)] = 0;
     ui(app, SET_M_POPUPS, b);
-    n = set_tick(app, SET_T_VOLBAR, file_exists(CPL_VOLBAR_ON), b, sizeof b);
+    n = set_tick(app, SET_T_VOLBAR, !file_exists(CPL_VOLBAR_OFF), b, sizeof b);
     b[cpl_set_put(b, n, sizeof b, CPL_S_VOLBAR, g_lang)] = 0;
     ui(app, SET_M_VOLBAR, b);
     n = tr_append(b, 0, sizeof b, CPL_MSG_DARK_ROW);
@@ -6538,10 +6538,10 @@ static int popups_set(int on) {
     clog(on ? "CIC messages over CarPlay on" : "CIC messages over CarPlay off");
     return 1;
 }
-/* Volume bar: volbar.on made or removed, and followed at once. 1 ok, 0 it stays as it is. */
+/* Volume bar: volbar.off removed or made, and followed at once. 1 ok, 0 it stays as it is. */
 static int volbar_set(int on) {
-    if (on) touch(CPL_VOLBAR_ON, 1); else unlink(CPL_VOLBAR_ON);
-    if (file_exists(CPL_VOLBAR_ON) != on) return 0;
+    if (on) unlink(CPL_VOLBAR_OFF); else touch(CPL_VOLBAR_OFF, 1);
+    if (file_exists(CPL_VOLBAR_OFF) == on) return 0;
     clog(on ? "volume bar on" : "volume bar off");
     if (on) volbar_start(&clog); else volbar_stop();
     return 1;
@@ -6571,8 +6571,8 @@ static int set_action(void* app, int i) {
         return 0;
     }
     if (i == 5) {                 /* Volume bar */
-        g_set_failed = !volbar_set(!file_exists(CPL_VOLBAR_ON));
-        if (g_set_failed) clog("settings: volbar.on NOT written");
+        g_set_failed = !volbar_set(file_exists(CPL_VOLBAR_OFF));
+        if (g_set_failed) clog("settings: volbar.off NOT written");
         set_show(app);
         return 0;
     }
@@ -6898,7 +6898,7 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     meta_hmi_bind();
     /* without popups.on nothing of HmiMain's is patched */
     if (!g_fs.looked && file_exists(CPL_POPUPS_ON)) fs_lookup();
-    if (file_exists(CPL_VOLBAR_ON)) volbar_start(&clog);
+    if (!file_exists(CPL_VOLBAR_OFF)) volbar_start(&clog);
 #else
     if (!g_iba_marshal_ok) iba_capture_pu();
 #endif

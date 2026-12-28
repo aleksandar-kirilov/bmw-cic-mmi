@@ -331,9 +331,13 @@ static int mark(void)
         close(fd);
     }
     if (was == '2') {
+        fd = open(CPL_VOLBAR_OFF, O_WRONLY | O_CREAT, 0644);
+        if (fd >= 0) {              /* else the mark stays, and with it this answer */
+            fsync(fd);
+            close(fd);
+            unlink(CPL_VOLBAR_MARK);
+        }
         say("two starts in a row did not finish: switched off");
-        unlink(CPL_VOLBAR_ON);
-        unlink(CPL_VOLBAR_MARK);
         return 0;
     }
     fd = open(CPL_VOLBAR_MARK, O_WRONLY | O_CREAT | O_TRUNC, 0644);
