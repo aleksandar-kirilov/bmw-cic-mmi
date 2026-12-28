@@ -350,7 +350,26 @@ static void use_learned(int id)                /* once the hook has named the cl
     L[id].settled = 1; L[id].len = len; L[id].at = at;
 }
 
-static int take(const struct vb_event *e)      /* 1: the volume changed */
+/* Turned on at 0 or at the top, the car sends the same value again, to each of HmiMain's objects (seen in a drive's log:
+ * more than one round there, one round everywhere else). So an object that gets the value a second time means the knob,
+ * unless we have just asked. */
+#define OBJECTS 8
+#define ANSWER_MS 2000
+static int turned_on(const struct vb_event *e, int changed)
+{
+    static u32 had[OBJECTS];
+    static int n;
+    int i;
+    if (changed) n = 0;
+    for (i = 0; i < n && had[i] != e->self; ++i) ;
+    if (i == n) { if (n < OBJECTS) had[n++] = e->self; return 0; }
+    had[0] = e->self; n = 1;                   /* a new round */
+    if ((volume != 0 && volume != top) || (S->asks && e->ms - S->ask_ms < ANSWER_MS)) return 0;
+    say2("turned on at ", volume, 0, 0);
+    return 1;
+}
+
+static int take(const struct vb_event *e)      /* 1: the volume changed; 2: it cannot, but the knob was turned */
 {
     static u8 asked[VB_NAMES];
     int v, before, rank;
@@ -368,15 +387,17 @@ static int take(const struct vb_event *e)      /* 1: the volume changed */
     if (v < 0) return 0;
     if (!before) keep_learned(e->id);
     if (by >= 0 && by != e->id && rank == 1) return 0;             /* CVolumeActual is the one, once it is understood */
-    if (by == e->id && v == volume) return 0;
+    if (by == e->id && v == volume) return turned_on(e, 0) ? 2 : 0;
     if (by < 0 && before) {                    /* the first after a start is what it was, not a change */
         by = e->id; volume = v;
+        turned_on(e, 1);
         say2("volume at the start ", v, 0, 0);
         return 0;
     }
     by = e->id; volume = v;
     if (v > top) top = v;
     say2("volume ", v, " of ", top);
+    turned_on(e, 1);
     return 1;
 }
 
@@ -483,7 +504,7 @@ int main(int argc, char **argv)
         for (i = 0; S->head != done; ++done) i |= take(&S->ring[done & (VB_RING - 1)]);
         if (S->dropped != lost) { lost = S->dropped; say2("messages dropped: ", (int)lost, 0, 0); }
         if (S->asks != asks) { asks = S->asks; say2("asked for changes, time ", (int)asks, ", answer ", S->ask_rc); }
-        if (i) level = volume;
+        if (i) level = i == 2 && muted == 1 ? 0 : volume;
         if (mute_changed() && volume >= 0) { level = muted ? 0 : volume; i = 1; }
         if (i && !rc) { show(level, top); looked = now_ms(); until = looked + SHOW_MS; }
         if (shown && (int)(now_ms() - until) >= 0) hide("hidden");

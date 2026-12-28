@@ -115,7 +115,10 @@ int main(int argc, char **argv)
         d[0] = i; m.fn = 0x221; m.len = 1; if (speed->in(&m) != 7) ++bad; ++sent;
         if (dimmer && i % 20 == 5) { d[0] = i < 100 ? 0xfe : 0x40; m.fn = 0x302; m.len = 1; if (dimmer->in(&m) != 7) ++bad; ++sent; }
         if (beam_asked && i % 20 == 6) { d[0] = i / 20 & 1; m.fn = 0x301; m.len = 1; if (beam->in(&m) != 7) ++bad; ++sent; }
-        if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
+        // to 0; turned on there when the bar is gone again; up to 5; the same value once more there: not the knob
+        if (s == 12) { static const signed char knob[] = {2, 1, 0, 0, 0, 5, 5}; static const unsigned char when[] = {60, 61, 62, 110, 111, 150, 195};
+            for (unsigned k = 0; k < sizeof when; ++k) if (when[k] == i) { v = knob[k]; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent; } }
+        else if (i % 50 == 40) for (int k = 0; k < 4; ++k) {
             if ((s == 2 || s == 5 || s == 10) && !asked_since) break;
             v += (i / 50) & 1 ? -1 : 2; d[0] = 1; d[1] = v; m.fn = 0x412; m.len = 2; if (vol->in(&m) != 7) ++bad; ++sent;
             d[0] = v; m.fn = 0x413; m.len = 1; if (gen->in(&m) != 8) ++bad; ++sent;

@@ -136,6 +136,7 @@ static void ask_if_due(void)
     if (c == 1) want = 0;
     busy = 0;                                  /* before the call: the value may come from within it */
     if (c != 1) return;
+    S->ask_ms = t;                             /* before: what comes now is the answer, not the knob */
     S->ask_rc = ask(volume);
     for (i = 0; i < nlight; ++i) if (light_asked[i] == 1) light_asked[i] = 0; /* they were silent as well */
     asked = 1;

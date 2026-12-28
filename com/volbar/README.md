@@ -5,8 +5,8 @@ but not over a camera or PDC. Made for
 2026.12.16; CarPlay's files are not changed.
 
 **State:** vb3 showed the bar over the iDrive menus, a film and CarPlay on one CIC HIGH, and stayed away under the camera;
-vb4 showed mute. The dark look over CarPlay, vb6's earlier start and
-its record of the car's lights are only tested here.
+vb4 showed mute, vb6 the earlier start. The dark look over CarPlay, the record of the car's lights and vb7's bar at the ends
+of the scale are only tested here.
 
 | Part | Where it runs | What it does |
 | --- | --- | --- |
@@ -30,6 +30,7 @@ Seen on that CIC:
 
 - HmiMain does not ask the car for the volume. The hook asks `CVolumeActual` to report changes, and again after a silence
   (the car may have slept). Then each step comes at once: one byte, 0 to 60, to three objects of the class.
+- Turned on at 0 or at 60, the car sends the same value again. The bar shows it then (from vb7 on, not yet seen in a car).
 - Pushing the volume knob sends nothing there, but HmiMain's connection table then lists connection 0x08 next to the source,
   until the mute ends: 9 times in one drive, for 0.7 to 5.6 s, with the radio and with CarPlay, and never at a change of the
   source. Connection 0x12, which CarPlay's `hsct_resolve.h` calls mute, was not listed once.

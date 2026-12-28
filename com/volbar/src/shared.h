@@ -41,6 +41,7 @@ struct vb_shared {
     volatile u32 head;                         /* events ever written */
     volatile u32 dropped;
     volatile u32 asks;                         /* how often CVolumeActual was asked to report changes */
+    volatile u32 ask_ms;                       /* when, the last time */
     volatile int ask_why, ask_rc;              /* the last one: 0 or why not; HmiMain's answer */
     volatile u32 pid, app_at, app_vptr;        /* HmiMain's application manager, for the bar to read; app_at 0: not found */
     char names[VB_NAMES][VB_NAME_LEN];

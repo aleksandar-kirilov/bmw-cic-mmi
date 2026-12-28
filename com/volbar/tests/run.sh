@@ -37,7 +37,7 @@ car plain 1 "" & car ask 2 "" & car flood 3 "" & car noask 2 "" "state/ask.run=2
 car light 1 "3000 video" "route=1" & car dark 1 "3000 video 14000 alloff" "route=1" "carplay.dark=1" &
 car camera 7 "3000 video" & car small 1 "3000 video 3100 small" "route=1" & car steal 1 "11500 steal" &
 car demo 1 "" "demo.on=1" & car again 1 "" "learned.txt=CVolumeActual 2 1" & NOKEY=1 car nokey 1 "" &
-car mute 4 "" & car lights 11 "" & car nolights 11 "" "state/light.run=2" & car sleep 5 "" &
+car mute 4 "" & car ends 12 "" "learned.txt=CVolumeActual 2 1" & car lights 11 "" & car nolights 11 "" "state/light.run=2" & car sleep 5 "" &
 car film 6 "3000 video" & car reverse 8 "3000 video" & car cpcamera 7 "3000 video" "route=1" & car unknown 9 "3000 video" &
 
 scripts() {
@@ -108,7 +108,7 @@ scripts >"$W/scripts.txt" 2>"$W/scripts.err" & SP=$!
 sr=0; wait $SP || sr=1
 wait
 
-for n in plain ask flood noask light dark camera small steal demo again nokey mute sleep lights nolights once early film reverse cpcamera unknown; do
+for n in plain ask flood noask light dark camera small steal demo again nokey mute ends sleep lights nolights once early film reverse cpcamera unknown; do
     ok "$n: HmiMain got every message and every result" "in_ $n/hmi.txt '^ok'"
     ok "$n: nothing wrong on the screen's side, layer off, order back" "in_ $n/gf.txt 'end bad 0 .* on 0 0 1 0 0 0 [01] [01] order 0 6 1 3 4 5 7 2'"
     ok "$n: nothing but HmiMain's own memory was read" "! in_ $n/hmi.txt BAD"
@@ -130,6 +130,7 @@ ok "a class with another base is not hooked" "in_ plain/logs/hook.log 'CAudioMas
 ok "the build is in the log" "in_ plain/logs/hook.log 'HmiMain CIC_L6_9999'"
 ok "learned and shown" "in_ plain/logs/bar.log 'learned: CVolumeActual byte 1' && in_ plain/logs/bar.log 'shown, layer 7' && in_ plain/logs/bar.log hidden"
 ok "mute: the crossed loudspeaker, then the volume again; shown at once, not for other sources" "[ \$(grep -c '^[0-9]* muted$' $W/mute/logs/bar.log) = 1 ] && [ \$(grep -c 'not muted' $W/mute/logs/bar.log) = 2 ] && awk '/message Connections/ {t = \$5} /muted\$/ {n++; if (\$1 - t > 100) late++} END {exit n != 3 || late}' $W/mute/logs/bar.log"
+ok "turned on at 0: shown again; the same value elsewhere: not" "[ \$(grep -c 'turned on at 0' $W/ends/logs/bar.log) = 2 ] && [ \$(grep -c ' shown' $W/ends/logs/bar.log) = 3 ] && ! in_ ends/logs/bar.log 'turned on at 5'"
 ok "asked again after the car slept, and shown then" "in_ sleep/hmi.txt 'notified 2' && sed '1,/asked for changes, time 2/d' $W/sleep/logs/bar.log | grep -q shown"
 ok "asked once, on HmiMain's thread, and shown then" "in_ ask/hmi.txt 'notified 1 marked 1 wrong thread 0' && in_ ask/logs/hook.log 'asking is over' && in_ ask/logs/bar.log 'shown' && [ ! -f $W/ask/state/ask.run ]"
 ok "asked once more after one bad end" "in_ once/hmi.txt 'notified 1' && [ ! -f $W/once/state/ask.run ]"
